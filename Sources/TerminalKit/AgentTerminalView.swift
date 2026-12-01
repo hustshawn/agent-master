@@ -63,6 +63,46 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         }
     }
 
+    /// Right-clicking a path offers to show it in Finder or open it. The selection is tried first, so a bare file
+    /// name SwiftTerm does not take for a path (`Package.swift`) works once double-clicked.
+    public override func menu(for event: NSEvent) -> NSMenu? {
+        guard let url = fileURL(at: convert(event.locationInWindow, from: nil)) else { return super.menu(for: event) }
+        let menu = NSMenu()
+        menu.autoenablesItems = false   // SwiftTerm's validateUserInterfaceItem disables every action it doesn't know
+        for (title, action) in [("Show in Finder", #selector(showInFinder(_:))), ("Open", #selector(openFile(_:)))] {
+            let item = menu.addItem(withTitle: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = url
+        }
+        return menu
+    }
+
+    @objc private func showInFinder(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([url])
+    }
+
+    @objc private func openFile(_ sender: NSMenuItem) {
+        guard let url = sender.representedObject as? URL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// The existing file named by the selection, or else by the path or link under `point`.
+    func fileURL(at point: NSPoint) -> URL? {
+        let terminal = getTerminal()
+        let frame = getOptimalFrameSize()
+        let scroller = subviews.contains { $0 is NSScroller && !$0.isHidden }
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle) : 0
+        let cellWidth = (frame.width - scroller) / CGFloat(terminal.cols)
+        let cellHeight = frame.height / CGFloat(terminal.rows)
+        let cell = Position(col: Int(point.x / cellWidth), row: Int((bounds.height - point.y) / cellHeight))
+        let candidates = [selection.active ? getSelection() : nil,
+                          terminal.link(at: .screen(cell), mode: .explicitAndImplicit)]
+        return candidates.lazy.compactMap { $0 }
+            .compactMap { Self.linkURL($0, relativeTo: self.workingDirectory) }
+            .first { $0.isFileURL }
+    }
+
     /// A URL with a scheme as is; a path as a file URL, relative to `directory`. A trailing `:line:col` or
     /// sentence punctuation is dropped when the path does not exist with it. `nil` when no such file exists.
     static func linkURL(_ link: String, relativeTo directory: String) -> URL? {

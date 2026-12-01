@@ -107,4 +107,31 @@ final class TerminalKitTests: XCTestCase {
         XCTAssertEqual(AgentTerminalView.linkURL("https://example.com/a?b=1", relativeTo: dir.path)?.absoluteString,
                        "https://example.com/a?b=1")
     }
+
+    func testRightClickOffersTheFileUnderTheMouseOrTheSelection() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("am-menu-\(UUID().uuidString.prefix(8))")
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("Sources/A.swift").path, contents: nil)
+        FileManager.default.createFile(atPath: dir.appendingPathComponent("Package.swift").path, contents: nil)
+
+        let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.workingDirectory = dir.path
+        view.feed(text: "see Sources/A.swift:12 and Package.swift\r\n")
+        let size = view.getOptimalFrameSize()
+        let cell = CGSize(width: size.width / CGFloat(view.getTerminal().cols), height: size.height / CGFloat(view.getTerminal().rows))
+        func point(col: Int) -> NSPoint { NSPoint(x: (CGFloat(col) + 0.5) * cell.width, y: view.bounds.height - cell.height / 2) }
+
+        XCTAssertEqual(view.fileURL(at: point(col: 8))?.path, dir.appendingPathComponent("Sources/A.swift").standardizedFileURL.path)
+        let click = try XCTUnwrap(NSEvent.mouseEvent(with: .rightMouseDown, location: point(col: 8), modifierFlags: [],
+                                                     timestamp: 0, windowNumber: 0, context: nil,
+                                                     eventNumber: 0, clickCount: 1, pressure: 1))
+        let menu = try XCTUnwrap(view.menu(for: click))
+        menu.update()
+        XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Open"])
+        XCTAssertTrue(menu.items.allSatisfy(\.isEnabled))
+        XCTAssertNil(view.fileURL(at: point(col: 30)))
+        view.selection.selectWordOrExpression(at: Position(col: 30, row: 0), in: view.getTerminal().buffer)
+        XCTAssertEqual(view.fileURL(at: point(col: 30))?.path, dir.appendingPathComponent("Package.swift").standardizedFileURL.path)
+    }
 }

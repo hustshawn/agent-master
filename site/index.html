@@ -1,0 +1,398 @@
+<!doctype html>
+<html lang="en" data-lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentMaster</title>
+<meta name="description" content="One window for Claude Code, Codex and Kiro. AgentMaster runs each agent's real TUI and manages them side by side, on your Mac or in the browser.">
+<link rel="icon" href="images/icon.png">
+<script>
+  // Pick the language before first paint, so the page never flashes the other one.
+  (function () {
+    var saved = localStorage.getItem("am-lang");
+    var lang = saved || (/^zh\b/i.test(navigator.language) ? "zh" : "en");
+    document.documentElement.dataset.lang = lang;
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+  })();
+</script>
+<style>
+  :root {
+    --bg: #1e1e22;
+    --raised: #25252a;
+    --line: #34343b;
+    --text: #ccd3db;
+    --bright: #eef1f4;
+    --muted: #8a9098;
+    --faint: #676c74;
+    --accent: #5aa0ff;
+    --teal: #8abeb7;
+    --success: #a6e3a1;
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Segoe UI", "Microsoft YaHei", sans-serif;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --page: 1120px;
+  }
+
+  * { box-sizing: border-box; }
+  html { background: var(--bg); color: var(--text); font: 17px/1.6 var(--sans); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; }
+  img { display: block; max-width: 100%; height: auto; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px; }
+  code { font: 0.88em var(--mono); color: var(--bright); }
+
+  /* One language at a time: every phrase is written twice, once per lang. */
+  html[data-lang="en"] [lang="zh-CN"], html[data-lang="zh"] [lang="en"] { display: none; }
+
+  .wrap { max-width: var(--page); margin: 0 auto; padding: 0 28px; }
+
+  /* Top bar */
+  .bar { display: flex; align-items: center; gap: 20px; padding-top: 22px; padding-bottom: 22px; }
+  .brand { display: flex; align-items: center; gap: 10px; color: var(--bright); font-weight: 600; }
+  .brand:hover { text-decoration: none; }
+  .brand img { width: 28px; height: 28px; }
+  .bar nav { margin-left: auto; display: flex; align-items: center; gap: 22px; font-size: 15px; }
+  .bar nav a { color: var(--muted); }
+  .bar nav a:hover { color: var(--bright); text-decoration: none; }
+  .lang { font: inherit; font-size: 15px; color: var(--muted); background: none; border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+  .lang:hover { color: var(--bright); border-color: var(--faint); }
+
+  /* Hero */
+  .hero { display: grid; grid-template-columns: 1.15fr 1fr; gap: 64px; align-items: center; padding-top: 72px; padding-bottom: 56px; }
+  h1 { margin: 0; color: var(--bright); font-size: clamp(40px, 5.6vw, 64px); line-height: 1.06; letter-spacing: -0.025em; font-weight: 700; }
+  html[data-lang="zh"] h1 { letter-spacing: 0; line-height: 1.18; }
+  .lede { margin: 24px 0 0; max-width: 34em; color: var(--muted); font-size: 19px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 36px; }
+  .button { display: inline-block; padding: 11px 20px; border-radius: 8px; font-weight: 600; font-size: 16px; border: 1px solid var(--line); color: var(--bright); }
+  .button:hover { text-decoration: none; border-color: var(--faint); }
+  .button.primary { background: var(--accent); border-color: var(--accent); color: #0d1b2e; }
+  .button.primary:hover { background: #7ab3ff; }
+  .fineprint { margin: 14px 0 0; color: var(--faint); font-size: 14px; }
+
+  /* The hero's sidebar: the app's own session list, at display size. */
+  .sidebar { background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 22px 8px 14px; }
+  .project { margin: 0 16px 10px; color: var(--faint); font-size: 14px; }
+  .sessions { list-style: none; margin: 0; padding: 0; }
+  .session { display: grid; grid-template-columns: 34px 1fr; align-items: baseline; padding: 12px 16px; border-radius: 9px; }
+  .session.selected { background: #263854; }
+  .glyph { font-size: 22px; line-height: 1; transition: color .4s; }
+  .name { color: var(--bright); font-size: 24px; font-weight: 600; letter-spacing: -0.01em; }
+  .state { display: block; grid-column: 2; font-size: 15px; color: var(--muted); }
+  .session[data-status="running"] .glyph { color: var(--teal); }
+  .session[data-status="idle"] .glyph { color: var(--muted); }
+  .session[data-status="attention"] .glyph { color: var(--accent); }
+  .session[data-status="ended"] .glyph { color: var(--success); }
+  .session[data-status="running"] .state {
+    background: linear-gradient(90deg, #676c74 0%, #767b83 35%, #ccd3db 50%, #767b83 65%, #676c74 100%);
+    background-size: 220% 100%; -webkit-background-clip: text; background-clip: text; color: transparent;
+    animation: shimmer 1.8s linear infinite;
+  }
+  @keyframes shimmer { from { background-position: 110% 0; } to { background-position: -110% 0; } }
+
+  .shot { margin-top: 0; margin-bottom: 120px; }
+  .shot img { border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .7); }
+
+  /* Body sections */
+  section.wrap { padding-bottom: 112px; }
+  h2 { margin: 0 0 20px; color: var(--bright); font-size: clamp(28px, 3.4vw, 38px); line-height: 1.15; letter-spacing: -0.02em; font-weight: 700; max-width: 22em; }
+  html[data-lang="zh"] h2 { letter-spacing: 0; }
+  h3 { margin: 0 0 6px; color: var(--bright); font-size: 19px; font-weight: 600; }
+  p { margin: 0; }
+  .intro { max-width: 36em; color: var(--muted); font-size: 19px; }
+
+  .points { display: grid; grid-template-columns: repeat(3, 1fr); gap: 40px; margin-top: 48px; padding-top: 32px; border-top: 1px solid var(--line); }
+  .points p { color: var(--muted); }
+
+  .feature { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 64px; align-items: center; }
+  .feature + .feature { margin-top: 88px; }
+  .feature-list { display: grid; gap: 28px; }
+  .feature-list p { color: var(--muted); max-width: 32em; }
+  .feature figure { margin: 0; }
+  .feature figure img { border-radius: 12px; border: 1px solid var(--line); }
+  .feature.narrow-shot figure img { max-width: min(440px, 100%); margin-left: auto; }
+
+  .editions { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 28px; margin-top: 40px; }
+  .edition { border: 1px solid var(--line); border-radius: 14px; padding: 30px; display: flex; flex-direction: column; gap: 14px; }
+  .edition > p { color: var(--muted); }
+  .edition .button { align-self: flex-start; margin-top: auto; }
+  pre { margin: 0; padding: 14px 16px; background: #17171a; border: 1px solid var(--line); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font: 14px/1.5 var(--mono); color: var(--bright); }
+  .note { color: var(--faint); font-size: 14px; }
+  .code { position: relative; }
+  .code pre { padding-right: 48px; }
+  .copy { position: absolute; top: 7px; right: 7px; display: flex; align-items: center; justify-content: center; width: 32px; height: 30px; padding: 0; border: 1px solid transparent; border-radius: 6px; background: none; color: var(--muted); font: 13px var(--sans); cursor: pointer; }
+  .copy:hover { color: var(--bright); border-color: var(--line); background: var(--raised); }
+  .copy svg { width: 16px; height: 16px; flex: none; }
+  .copy .done, .copy.copied .idle { display: none; }
+  .copy.copied .done { display: inline; }
+  .copy.copied { color: var(--success); }
+  .copy-status { display: none; position: absolute; right: 0; bottom: calc(100% + 6px); padding: 3px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); white-space: nowrap; }
+  .copy.copied .copy-status { display: block; }
+  .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+  footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--faint); font-size: 14px; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 8px 32px; }
+  footer p { max-width: 46em; }
+  footer nav { margin-left: auto; display: flex; gap: 22px; }
+  footer a { color: var(--muted); }
+
+  @media (max-width: 860px) {
+    .hero, .feature, .editions, .points { grid-template-columns: minmax(0, 1fr); }
+    .hero { gap: 44px; padding-top: 40px; }
+    .feature { gap: 28px; }
+    .feature.narrow-shot figure img { margin-left: 0; }
+    .points { gap: 28px; }
+    .bar nav a.optional { display: none; }
+    .shot { margin-bottom: 88px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .session[data-status="running"] .state { animation: none; color: var(--muted); background: none; }
+    .glyph { transition: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="wrap bar">
+  <a class="brand" href="#top" id="top"><img src="images/icon.png" alt="" width="28" height="28">AgentMaster</a>
+  <nav aria-label="Site">
+    <a class="optional" href="#features"><span lang="en">Features</span><span lang="zh-CN">功能</span></a>
+    <a class="optional" href="#get"><span lang="en">Install</span><span lang="zh-CN">安装</span></a>
+    <a href="https://github.com/hustshawn/agent-master">GitHub</a>
+    <button class="lang" type="button" id="lang-toggle" aria-label="Switch language / 切换语言">
+      <span lang="en">中文</span><span lang="zh-CN">English</span>
+    </button>
+  </nav>
+</header>
+
+<main>
+  <div class="wrap hero">
+    <div>
+      <h1>
+        <span lang="en">Run every coding agent from one window.</span>
+        <span lang="zh-CN">所有写代码的 agent，放进一个窗口里管。</span>
+      </h1>
+      <p class="lede">
+        <span lang="en">AgentMaster runs Claude Code, Codex and Kiro in their own real terminal UIs, side by side, and shows you which one is working, which is done and which is waiting for you.</span>
+        <span lang="zh-CN">AgentMaster 把 Claude Code、Codex 和 Kiro 各自原本的终端界面放在一起跑，哪个在干活、哪个干完了、哪个在等你，一眼就能看到。</span>
+      </p>
+      <div class="actions">
+        <a class="button primary" href="https://github.com/hustshawn/agent-master/releases/latest/download/AgentMaster.dmg">
+          <span lang="en">Download for Mac</span><span lang="zh-CN">下载 Mac 版</span>
+        </a>
+        <a class="button" href="#web">
+          <span lang="en">Run it on a server</span><span lang="zh-CN">装到服务器上</span>
+        </a>
+      </div>
+      <p class="fineprint">
+        <span lang="en">macOS 14 or later on Apple silicon. Web edition for Linux x86_64 and aarch64.</span>
+        <span lang="zh-CN">Mac 版需要 macOS 14 以上、Apple 芯片。Web 版支持 Linux x86_64 和 aarch64。</span>
+      </p>
+    </div>
+
+    <div class="sidebar" aria-label="Sessions in the AgentMaster sidebar">
+      <p class="project">agent-master</p>
+      <ul class="sessions">
+        <li class="session selected" data-status="running" data-final="attention">
+          <span class="glyph" aria-hidden="true">◈</span>
+          <span class="name">Claude Code</span>
+          <span class="state"><span lang="en" data-running="Cleaning up the build" data-attention="Needs you: allow rm -rf build?">Cleaning up the build</span><span lang="zh-CN" data-running="正在清理构建目录" data-attention="需要你：允许执行 rm -rf build？">正在清理构建目录</span></span>
+        </li>
+        <li class="session" data-status="running" data-final="idle">
+          <span class="glyph" aria-hidden="true">◈</span>
+          <span class="name">Codex</span>
+          <span class="state"><span lang="en" data-running="Fixing the flaky test" data-idle="Codex · idle">Fixing the flaky test</span><span lang="zh-CN" data-running="正在修不稳定的测试" data-idle="Codex · 空闲">正在修不稳定的测试</span></span>
+        </li>
+        <li class="session" data-status="running" data-final="running">
+          <span class="glyph" aria-hidden="true">◈</span>
+          <span class="name">Kiro</span>
+          <span class="state"><span lang="en">Updating the schema</span><span lang="zh-CN">正在改数据库结构</span></span>
+        </li>
+      </ul>
+    </div>
+  </div>
+
+  <figure class="wrap shot">
+    <img src="images/main-window.png" width="2000" height="1272"
+         alt="AgentMaster with Kiro, Codex and Claude Code sessions in the sidebar, a Claude Code session in the middle and its file changes in the inspector">
+  </figure>
+
+  <section class="wrap">
+    <h2>
+      <span lang="en">It's the real CLI, not a copy of it.</span>
+      <span lang="zh-CN">跑的就是原来的 CLI，不是仿出来的。</span>
+    </h2>
+    <p class="intro">
+      <span lang="en">Each session is the agent's own TUI in an embedded terminal. Your config, instructions, skills, MCP servers, hooks and plugins all work the way they do in your terminal. AgentMaster only adds a thin layer per session on top.</span>
+      <span lang="zh-CN">每个 session 里跑的都是 agent 自己的 TUI，嵌在终端里。你的配置、指令、skills、MCP server、hooks 和插件，跟在终端里用的时候完全一样。AgentMaster 只在每个 session 外面加薄薄一层。</span>
+    </p>
+    <div class="points">
+      <div>
+        <h3><span lang="en">Your global config stays untouched</span><span lang="zh-CN">不动你的全局配置</span></h3>
+        <p><span lang="en">Hooks go in through each agent's own command-line options, never into your Claude Code or Codex settings.</span><span lang="zh-CN">hook 是通过每个 agent 自己的命令行参数加进去的，不会去改你 Claude Code 或 Codex 的设置。</span></p>
+      </div>
+      <div>
+        <h3><span lang="en">Quit and pick up again</span><span lang="zh-CN">退出了还能接着来</span></h3>
+        <p><span lang="en">Sessions that were open when you quit come back and resume their conversations.</span><span lang="zh-CN">退出时开着的 session，下次打开会回来，接着原来的对话。</span></p>
+      </div>
+      <div>
+        <h3><span lang="en">Nothing changes without it</span><span lang="zh-CN">不开它也照常用</span></h3>
+        <p><span lang="en">If AgentMaster isn't running, every agent behaves exactly as usual.</span><span lang="zh-CN">AgentMaster 没开的时候，每个 agent 都跟平时一模一样。</span></p>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="features">
+    <h2>
+      <span lang="en">What you get on top</span>
+      <span lang="zh-CN">在上面多了些什么</span>
+    </h2>
+
+    <div class="feature narrow-shot">
+      <div class="feature-list">
+        <div>
+          <h3><span lang="en">Every agent in one sidebar</span><span lang="zh-CN">所有 agent 在一个侧栏里</span></h3>
+          <p><span lang="en">Sessions are grouped by project, whichever agent runs them. After the first turn, each one gets a short title written by Claude Haiku. You can rename it.</span><span lang="zh-CN">session 按项目分组，不管是哪个 agent 在跑。第一轮结束后，Claude Haiku 会给它起个简短的标题，你也可以自己改名。</span></p>
+        </div>
+        <div>
+          <h3><span lang="en">Start a session from the keyboard</span><span lang="zh-CN">用快捷键开 session</span></h3>
+          <p><span lang="en">Pick the agent, the project and, if you want, a model other than its default. ⌘N starts another one in the same project; ⌥⌘N starts Codex and ⌃⌘N starts Kiro.</span><span lang="zh-CN">选好 agent、项目，想换模型也可以换。⌘N 在同一个项目里再开一个，⌥⌘N 开 Codex，⌃⌘N 开 Kiro。</span></p>
+        </div>
+        <div>
+          <h3><span lang="en">Works with Finder</span><span lang="zh-CN">跟 Finder 连着用</span></h3>
+          <p><span lang="en">Open a folder from Finder's Services menu or drop it on the Dock icon. Drop files on a terminal to type their paths, and right-click a path in the output to show it in Finder.</span><span lang="zh-CN">在 Finder 的"服务"菜单里打开文件夹，或者拖到 Dock 图标上。把文件拖进终端会填上它的路径，输出里的路径右键就能在 Finder 里显示。</span></p>
+        </div>
+      </div>
+      <figure>
+        <img src="images/new-session.png" width="1032" height="1002" loading="lazy"
+             alt="The new-session panel with Claude Code, Codex and Kiro to pick from, a model picker and a project picker">
+      </figure>
+    </div>
+
+    <div class="feature">
+      <div class="feature-list">
+        <div>
+          <h3><span lang="en">See what a session did</span><span lang="zh-CN">看清一个 session 做了什么</span></h3>
+          <p><span lang="en">The inspector (⌥⌘0) shows the session's todos, subagents and file changes as they happen.</span><span lang="zh-CN">右边的检查面板（⌥⌘0）实时显示这个 session 的待办、子 agent 和改过的文件。</span></p>
+        </div>
+        <div>
+          <h3><span lang="en">Summarize without interrupting</span><span lang="zh-CN">不打断它也能出总结</span></h3>
+          <p><span lang="en">Summarize (⌥⌘S) reads the transcript in the background and lists what was done, the files changed and what's still open.</span><span lang="zh-CN">点 Summarize（⌥⌘S），后台读一遍对话记录，列出做了什么、改了哪些文件、还有什么没做完。session 本身不受影响。</span></p>
+        </div>
+      </div>
+      <div class="feature-list">
+        <div>
+          <h3><span lang="en">Know when it needs you</span><span lang="zh-CN">需要你的时候会告诉你</span></h3>
+          <p><span lang="en">You get a notification when a session is waiting for an answer or an approval, so you can work on something else meanwhile.</span><span lang="zh-CN">session 在等你回答或者批准的时候会发通知，这段时间你可以去干别的。</span></p>
+        </div>
+        <div>
+          <h3><span lang="en">Stop risky tool calls first</span><span lang="zh-CN">有风险的操作先拦下来</span></h3>
+          <p><span lang="en">Per-session policies can hold a risky command before it runs and ask you to allow or deny it.</span><span lang="zh-CN">每个 session 可以设策略，有风险的命令在执行前先停下，等你决定允许还是拒绝。</span></p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="wrap" id="get">
+    <h2>
+      <span lang="en">On your Mac, or on a server</span>
+      <span lang="zh-CN">装在 Mac 上，或者装在服务器上</span>
+    </h2>
+    <p class="intro">
+      <span lang="en">Both editions have the sidebar, the real TUI, the inspector and Settings, and support every agent.</span>
+      <span lang="zh-CN">两个版本都有侧栏、真实的 TUI、检查面板和设置，三个 agent 都支持。</span>
+    </p>
+    <div class="editions">
+      <div class="edition">
+        <h3><span lang="en">Mac app</span><span lang="zh-CN">Mac 版</span></h3>
+        <p><span lang="en">The agents run on your Mac. Download the disk image, drag AgentMaster to Applications, then clear the quarantine flag once, since the app isn't notarized:</span><span lang="zh-CN">agent 跑在你自己的 Mac 上。下载 dmg，把 AgentMaster 拖进"应用程序"。App 没有经过公证，第一次打开前先跑一下：</span></p>
+        <div class="code">
+          <pre><code>xattr -dr com.apple.quarantine /Applications/AgentMaster.app</code></pre>
+          <button class="copy" type="button">
+            <svg class="idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.6"/><path d="M10.8 5.2V3.6c0-.9-.7-1.6-1.6-1.6H3.6c-.9 0-1.6.7-1.6 1.6v5.6c0 .9.7 1.6 1.6 1.6h1.6"/></svg>
+            <svg class="done" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>
+            <span class="copy-status" aria-hidden="true"><span lang="en">Copied</span><span lang="zh-CN">已复制</span></span>
+            <span class="visually-hidden"><span lang="en">Copy command</span><span lang="zh-CN">复制命令</span></span>
+          </button>
+        </div>
+        <a class="button primary" href="https://github.com/hustshawn/agent-master/releases/latest/download/AgentMaster.dmg"><span lang="en">Download for Mac</span><span lang="zh-CN">下载 Mac 版</span></a>
+      </div>
+      <div class="edition" id="web">
+        <h3><span lang="en">Web edition</span><span lang="zh-CN">Web 版</span></h3>
+        <p><span lang="en">The agents run on a Linux server and you use them from a browser. Close the tab and they keep going. On the server, as the user who runs the agents:</span><span lang="zh-CN">agent 跑在 Linux 服务器上，你在浏览器里用。关掉网页它们也会接着跑。在服务器上，用平时跑 agent 的那个用户执行：</span></p>
+        <div class="code">
+          <pre><code>gh release download -R hustshawn/agent-master -p install-server.sh -O - | bash</code></pre>
+          <button class="copy" type="button">
+            <svg class="idle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="5.2" y="5.2" width="8.6" height="8.6" rx="1.6"/><path d="M10.8 5.2V3.6c0-.9-.7-1.6-1.6-1.6H3.6c-.9 0-1.6.7-1.6 1.6v5.6c0 .9.7 1.6 1.6 1.6h1.6"/></svg>
+            <svg class="done" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 8.5l3.2 3.2L13 4.8"/></svg>
+            <span class="copy-status" aria-hidden="true"><span lang="en">Copied</span><span lang="zh-CN">已复制</span></span>
+            <span class="visually-hidden"><span lang="en">Copy command</span><span lang="zh-CN">复制命令</span></span>
+          </button>
+        </div>
+        <p class="note"><span lang="en">No root needed. It runs as a systemd user service and prints a link with an access token.</span><span lang="zh-CN">不需要 root。装好后作为 systemd 用户服务运行，并打印一个带访问 token 的链接。</span></p>
+        <a class="button" href="https://github.com/hustshawn/agent-master#web-edition-on-a-linux-server"><span lang="en">Read the server guide</span><span lang="zh-CN">看服务器安装说明</span></a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>
+      <span lang="en">AgentMaster is an early tool under active development. © 2026 Shawn Zhang. The code is proprietary; see the license.</span>
+      <span lang="zh-CN">AgentMaster 还在早期，正在积极开发中。© 2026 Shawn Zhang。代码不开源，详见许可证。</span>
+    </p>
+    <nav aria-label="Footer">
+      <a href="https://github.com/hustshawn/agent-master/releases"><span lang="en">Releases</span><span lang="zh-CN">版本</span></a>
+      <a href="https://github.com/hustshawn/agent-master/blob/main/LICENSE"><span lang="en">License</span><span lang="zh-CN">许可证</span></a>
+      <a href="https://github.com/hustshawn/agent-master">GitHub</a>
+    </nav>
+  </div>
+</footer>
+<p id="copy-live" class="visually-hidden" aria-live="polite"></p>
+
+<script>
+  document.getElementById("lang-toggle").addEventListener("click", function () {
+    var lang = document.documentElement.dataset.lang === "zh" ? "en" : "zh";
+    document.documentElement.dataset.lang = lang;
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    localStorage.setItem("am-lang", lang);
+  });
+
+  // Copy a command block's text. Where the clipboard API is unavailable (a page opened from disk in some
+  // browsers), the command is selected instead so ⌘C copies it.
+  document.querySelectorAll(".copy").forEach(function (button) {
+    var code = button.parentElement.querySelector("code");
+    var live = document.getElementById("copy-live");
+    button.addEventListener("click", function () {
+      function selectIt() { getSelection().selectAllChildren(code); }
+      if (!navigator.clipboard) { selectIt(); return; }
+      navigator.clipboard.writeText(code.textContent).then(function () {
+        button.classList.add("copied");
+        live.textContent = document.documentElement.dataset.lang === "zh" ? "已复制" : "Copied";
+        clearTimeout(button.timer);
+        button.timer = setTimeout(function () { button.classList.remove("copied"); live.textContent = ""; }, 1500);
+      }, selectIt);
+    });
+  });
+
+  // The hero's one moment: the sessions settle the way they do in the app. Codex finishes,
+  // then Claude Code stops to ask. With reduced motion they start in that state.
+  (function () {
+    var glyphs = { running: "◈", idle: "◇", attention: "◆", ended: "✓" };
+    function settle(session) {
+      var status = session.dataset.final;
+      session.dataset.status = status;
+      session.querySelector(".glyph").textContent = glyphs[status];
+      session.querySelectorAll(".state [data-" + status + "]").forEach(function (el) {
+        el.textContent = el.dataset[status];
+      });
+    }
+    var pending = Array.prototype.filter.call(document.querySelectorAll(".session"), function (s) {
+      return s.dataset.final !== s.dataset.status;
+    }).reverse();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) { pending.forEach(settle); return; }
+    pending.forEach(function (session, i) { setTimeout(function () { settle(session); }, 1600 + i * 1400); });
+  })();
+</script>
+</body>
+</html>

@@ -1,5 +1,6 @@
 # Pushing a tag like v0.2.0 builds everything and publishes a GitHub release with:
 #   AgentMaster-v0.2.0.dmg                                 the Mac app
+#   AgentMaster.dmg                                        the same, so releases/latest/download/AgentMaster.dmg always gets the newest
 #   agentmaster-server-v0.2.0-linux-{x86_64,aarch64}.tar.gz  the web edition's server, Swift runtime linked in
 #   install-server.sh                                      installs or upgrades the server on a Linux machine
 # Pull requests and main only run the tests (ci.yml), so tests CI already passed on this commit are not run
@@ -118,6 +119,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          cp "dist/AgentMaster-$GITHUB_REF_NAME.dmg" dist/AgentMaster.dmg
           ls -la dist
           gh release create "$GITHUB_REF_NAME" dist/* scripts/install-server.sh \
             --title "AgentMaster $GITHUB_REF_NAME" --generate-notes --notes "$(cat <<'EOF'

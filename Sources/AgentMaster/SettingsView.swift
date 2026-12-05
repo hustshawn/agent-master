@@ -9,6 +9,8 @@ struct SettingsView: View {
     @State private var preferences: [String: AgentPreferences] = [:]
     @AppStorage(GeneralSettings.restoreSessionsOnLaunchKey) private var restoreSessions = true
     @AppStorage(GeneralSettings.aiSessionTitlesKey) private var aiSessionTitles = true
+    @AppStorage(GeneralSettings.overviewKey) private var overview = true
+    @AppStorage(GeneralSettings.progressSummariesKey) private var progressSummaries = true
     @AppStorage(GeneralSettings.notifyNeedsYouKey) private var notifyNeedsYou = true
     @AppStorage(GeneralSettings.notifyTurnFinishedKey) private var notifyTurnFinished = false
     @AppStorage(HotkeyMap.storageKey) private var hotkeys = HotkeyMap()
@@ -52,6 +54,17 @@ struct SettingsView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+            }
+            Section("Overview") {
+                Toggle(isOn: $overview) {
+                    settingLabel("Overview",
+                                 note: "At the top of the sidebar (⌘0): a board of what needs you, what is in progress and what finished unseen, across sessions.")
+                }
+                Toggle(isOn: $progressSummaries) {
+                    settingLabel("AI task cards",
+                                 note: "After each turn, Claude Haiku reads the end of the conversation and lists its tasks for the board. Needs Claude Code.")
+                }
+                .disabled(!overview)
             }
             Section("Notifications") {
                 Toggle(isOn: $notifyNeedsYou) {

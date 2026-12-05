@@ -54,6 +54,20 @@ final class TerminalKitTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), "hello|\(real)")
     }
 
+    func testExitReportsTheProcessExitStatus() {
+        for (script, expected) in [("exit 0", Int32(0)), ("exit 3", 3), ("kill -9 $$", 128 + 9)] {
+            let session = TerminalSession(launch: TerminalLaunch(executable: "/bin/sh", args: ["-c", script],
+                                                                 environment: ["PATH": "/usr/bin:/bin"], currentDirectory: "/"))
+            let exited = expectation(description: script)
+            var code: Int32?
+            session.onExit = { code = $0; exited.fulfill() }
+            wait(for: [exited], timeout: 10)
+            XCTAssertEqual(code, expected, script)
+        }
+        XCTAssertEqual(TerminalSession.exitCode(waitStatus: 0x0300), 3)
+        XCTAssertEqual(TerminalSession.exitCode(waitStatus: 0x000b), 128 + 11)   // SIGSEGV
+    }
+
     func testPastingAnImageOnlyClipboardSendsCtrlV() throws {
         let pasteboard = NSPasteboard(name: NSPasteboard.Name("am-test-\(UUID().uuidString)"))
         defer { pasteboard.releaseGlobally() }

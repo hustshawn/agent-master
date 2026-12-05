@@ -14,7 +14,15 @@ final class AppModel {
         didSet { persistOpenSessions() }
     }
     var selectedId: String? {
-        didSet { persistOpenSessions() }
+        didSet {
+            markSeen()
+            persistOpenSessions()
+        }
+    }
+    /// The overview fills the main area instead of the selected session (ADR 0018). Picking a session with
+    /// `select` leaves it; closing one from it, which moves the selection, does not.
+    var showingOverview = false {
+        didSet { markSeen() }
     }
     var errorMessage: String?
     private(set) var recentProjects: [String] = []
@@ -77,8 +85,11 @@ final class AppModel {
             }
             try server.start()
             self.server = server
-            notifications.onOpen = { id in MainActor.assumeIsolated { self.selectedId = id } }
+            notifications.onOpen = { id in MainActor.assumeIsolated { self.select(id) } }
             notifications.start()
+            // Coming back to the app with a finished session on screen counts as looking at it.
+            NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
+                                                   queue: .main) { _ in MainActor.assumeIsolated { self.markSeen() } }
         } catch {
             errorMessage = "Could not start the hook server: \(error)"
         }
@@ -91,6 +102,30 @@ final class AppModel {
 
     var selected: SessionController? {
         sessions.first { $0.id == selectedId }
+    }
+
+    /// The user picked a session (sidebar, ⌘1…9, a notification, an overview row): show its terminal.
+    func select(_ id: String?) {
+        selectedId = id
+        showingOverview = false
+    }
+
+    /// Whether the overview is on screen; off while it is turned off in Settings.
+    var overviewShowing: Bool { showingOverview && GeneralSettings.overview(.standard) }
+
+    /// ⌘0: the overview, or back to the selected session when it is already showing.
+    func toggleOverview() {
+        guard GeneralSettings.overview(.standard) else { return }
+        showingOverview.toggle()
+    }
+
+    var overviewEntries: [OverviewEntry] { sessions.map(\.overviewEntry) }
+
+    /// "Got it" on a board card: for a done task the session counts as seen, so its card and sidebar dot go;
+    /// any other card stays away until its task changes.
+    func acknowledge(_ card: BoardCard) {
+        guard let session = sessions.first(where: { $0.id == card.sessionId }) else { return }
+        if card.status == .done { session.unseen = false } else { session.dismissed.insert(card.key) }
     }
 
     /// ⌘N: another session next to the selected one, running the same agent unless `agent` is given;
@@ -184,7 +219,7 @@ final class AppModel {
             session.customName = title
             session.onStateChange = { [weak self] in self?.persistOpenSessions() }
             sessions.append(session)
-            selectedId = id
+            select(id)
             recents.record(projectPath)
             recentProjects = recents.paths
             return id
@@ -205,7 +240,7 @@ final class AppModel {
     /// Summarizes and reviews a session from its transcript in the background; the result shows in the inspector.
     func summarize(_ id: String) {
         guard let session = sessions.first(where: { $0.id == id }), session.summary != .running else { return }
-        selectedId = id
+        select(id)
         UserDefaults.standard.set(false, forKey: InspectorSettings.collapsedKey)
         guard let agent = AgentRegistry.agent(id: session.agentId), let path = session.state.transcriptPath else {
             session.summary = .failed("There is no transcript yet. Send the agent a prompt first.")
@@ -335,10 +370,14 @@ final class AppModel {
             }
             // No request outlives its turn: a hook still waiting then was cancelled, or answered in the terminal.
             switch event {
-            case "UserPromptSubmit": requests.expire(sessionId: session.id, reason: "answered in the terminal")
+            case "UserPromptSubmit":
+                requests.expire(sessionId: session.id, reason: "answered in the terminal")
+                session.unseen = false
             case "Stop":
                 requests.expire(sessionId: session.id, reason: "turn ended")
                 titleIfNeeded(session)
+                if !isLooking(at: session.id) { session.unseen = true }
+                writeBoard(session)
                 if GeneralSettings.notifyTurnFinished(.standard), !isLooking(at: session.id) {
                     notifications.post(id: "turn-\(session.id)", title: "Turn finished · \(session.displayTitle)",
                                        body: "Ready for your next message.", sessionId: session.id, sound: false)
@@ -367,7 +406,7 @@ final class AppModel {
 
     /// The user has this session in front of them, so a notification would only interrupt.
     private func isLooking(at sessionId: String) -> Bool {
-        NSApp.isActive && selectedId == sessionId
+        NSApp.isActive && !overviewShowing && selectedId == sessionId
     }
 
     /// The card for the selected session's oldest open request.
@@ -395,6 +434,30 @@ final class AppModel {
         _ = try? requests.answer(requestId, decision: decision, forSession: forSession)
         guard let view = sessions.first(where: { $0.id == sessionId })?.terminal.view else { return }
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
+    }
+
+    /// A finished turn on screen has been seen.
+    private func markSeen() {
+        guard let selected, selected.unseen, isLooking(at: selected.id) else { return }
+        selected.unseen = false
+    }
+
+    /// After every turn while the overview is on: Haiku names the session's task from the end of its transcript
+    /// (ADR 0018). A failed or unparsable answer keeps the last one.
+    private func writeBoard(_ session: SessionController) {
+        guard GeneralSettings.progressSummaries(.standard), let prompt = session.state.firstPromptText,
+              let agent = AgentRegistry.agent(id: session.agentId), let path = session.state.transcriptPath else { return }
+        let reply = session.state.lastMessage
+        let directory = paths.supportDirectory
+        Task {
+            let environment = await environment()
+            let entries = await Task.detached { agent.transcript(at: path) }.value
+            guard let item = try? await SessionBoard.run(prompt: prompt, entries: entries, environment: environment,
+                                                         directory: directory),
+                  session.state.lastMessage == reply   // a later turn's card is on its way
+            else { return }
+            session.item = item
+        }
     }
 
     /// After a turn ends: once per session, a short AI title from its first prompt and the reply, unless it has a name.

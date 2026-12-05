@@ -10,6 +10,8 @@ enum AppHotkeys {
                                               defaultHotkey: Hotkey("0", option: true))
     static let summarize = HotkeyAction(id: "summarize", title: "Summarize Session", defaultHotkey: Hotkey("s", option: true))
     static let closeSession = HotkeyAction(id: "closeSession", title: "Close Session", defaultHotkey: Hotkey("w"))
+    /// ⌘0, just before ⌘1…9 pick the sessions (ADR 0018).
+    static let showOverview = HotkeyAction(id: "showOverview", title: "Show Overview", defaultHotkey: Hotkey("0"))
 
     /// Starts this agent without the new-session panel; it has a menu item only while it has a shortcut.
     static func newAgentSession(_ agent: any AgentKind) -> HotkeyAction {
@@ -21,6 +23,6 @@ enum AppHotkeys {
 
     static var all: [HotkeyAction] {
         [newSession, newSessionInFolder] + AgentRegistry.all.map(newAgentSession)
-            + [summarize, toggleInspector, closeSession]
+            + [showOverview, summarize, toggleInspector, closeSession]
     }
 }

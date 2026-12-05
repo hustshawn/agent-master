@@ -1,4 +1,5 @@
 import SwiftUI
+import AgentMasterCore
 import AgentMasterUI
 import TerminalKit
 import AgentMasterBridge
@@ -7,18 +8,35 @@ struct MainWindow: View {
     @Bindable var model: AppModel
     @AppStorage(InspectorSettings.collapsedKey) private var inspectorCollapsed = InspectorSettings.collapsedByDefault
     @AppStorage(HotkeyMap.storageKey) private var hotkeys = HotkeyMap()
+    /// Read here so turning it off in Settings redraws the sidebar and the main area at once.
+    @AppStorage(GeneralSettings.overviewKey) private var overviewEnabled = true
 
     var body: some View {
         HSplitView {
-            SessionSidebar(rows: model.sessions.map(\.row), selection: $model.selectedId,
+            SessionSidebar(rows: model.sessions.map(\.row),
+                           selection: Binding(get: { model.selectedId }, set: { model.select($0) }),
                            onNewSession: { model.showNewSession(project: $0) },
                            onClose: { model.close($0) },
                            onRename: { model.rename($0, to: $1) },
                            onSummarize: { model.summarize($0) },
-                           switchModifiers: hotkeys.switchModifiers)
+                           switchModifiers: hotkeys.switchModifiers,
+                           overview: overviewEnabled
+                               ? SidebarOverview(waiting: SessionOverview.board(model.overviewEntries, now: Date()).waiting,
+                                                 active: model.overviewShowing,
+                                                 shortcut: hotkeys.hotkey(for: AppHotkeys.showOverview)?.symbols)
+                               : nil,
+                           onShowOverview: { model.showingOverview = true })
             .frame(minWidth: 180, idealWidth: 240, maxWidth: 360)
 
-            if let session = model.selected {
+            if model.overviewShowing {
+                // Once a minute too, so "5m ago" and the day-old cut-off move without other changes.
+                TimelineView(.periodic(from: .now, by: 60)) { context in
+                    OverviewScreen(board: SessionOverview.board(model.overviewEntries, now: context.date), now: context.date,
+                                   onOpen: { model.select($0) }, onAcknowledge: { model.acknowledge($0) },
+                                   onClose: { model.close($0) })
+                }
+                .frame(minWidth: 520, maxWidth: .infinity, maxHeight: .infinity)
+            } else if let session = model.selected {
                 VStack(spacing: 0) {
                     SessionHeader(project: session.projectName, session: session.displayTitle,
                                   usage: session.state.usage, mode: session.state.permissionMode,

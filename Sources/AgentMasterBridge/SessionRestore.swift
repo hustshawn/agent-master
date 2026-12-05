@@ -15,6 +15,21 @@ public enum GeneralSettings {
         defaults.object(forKey: aiSessionTitlesKey) as? Bool ?? true
     }
 
+    /// The overview of which sessions need you (ADR 0018), opened from the top of the sidebar.
+    public static let overviewKey = "overview"
+
+    public static func overview(_ defaults: UserDefaults) -> Bool {
+        defaults.object(forKey: overviewKey) as? Bool ?? true
+    }
+
+    /// After every turn, Claude Haiku lists the session's tasks for the overview (see SessionBoard).
+    /// Only while the overview is on.
+    public static let progressSummariesKey = "progressSummaries"
+
+    public static func progressSummaries(_ defaults: UserDefaults) -> Bool {
+        overview(defaults) && (defaults.object(forKey: progressSummariesKey) as? Bool ?? true)
+    }
+
     /// Mac notifications (ADR 0017) when a session you are not looking at needs you: an approval, a question
     /// or a policy check. On by default.
     public static let notifyNeedsYouKey = "notifyNeedsYou"

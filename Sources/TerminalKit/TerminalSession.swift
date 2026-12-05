@@ -6,6 +6,7 @@ import SwiftTerm
 @MainActor
 public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     public let view: AgentTerminalView
+    /// With the exit status as a shell reports it (`$?`): the exit code, or 128 + the signal that killed it.
     public var onExit: ((Int32?) -> Void)?
     public var onTitle: ((String) -> Void)?
     public private(set) var isRunning = false
@@ -27,10 +28,17 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
         view.terminate()
     }
 
-    private func finished(_ exitCode: Int32?) {
+    private func finished(_ waitStatus: Int32?) {
         guard isRunning else { return }
         isRunning = false
-        onExit?(exitCode)
+        onExit?(waitStatus.map(Self.exitCode(waitStatus:)))
+    }
+
+    /// SwiftTerm's forkpty path hands over `waitpid`'s raw status, where `exit 3` reads 768. Swift has no
+    /// WIFEXITED/WEXITSTATUS, so this decodes the same bits.
+    static func exitCode(waitStatus: Int32) -> Int32 {
+        let signal = waitStatus & 0x7f
+        return signal == 0 ? (waitStatus >> 8) & 0xff : 128 + signal
     }
 
     nonisolated public func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}

@@ -90,6 +90,26 @@ final class SessionStateTests: XCTestCase {
         XCTAssertEqual(state.status, .idle)
     }
 
+    func testProcessExitKeepsItsCodeEvenAfterSessionEnd() {
+        var state = SessionState()
+        state.apply(.sessionStarted(agentSessionId: "s1", cwd: "/p", transcriptPath: nil))
+        state.apply(.sessionEnded(reason: "prompt_input_exit"))
+        state.apply(.processExited(code: 0))
+        XCTAssertEqual(state.status, .ended)
+        XCTAssertEqual(state.endReason, "prompt_input_exit")
+        XCTAssertEqual(state.exitCode, 0)
+
+        var crashed = SessionState()
+        crashed.apply(.toolStarted(bash))
+        crashed.apply(.processExited(code: 1))
+        XCTAssertEqual(crashed.status, .ended)
+        XCTAssertEqual(crashed.endReason, "process_exit")
+        XCTAssertEqual(crashed.exitCode, 1)
+        XCTAssertEqual(crashed.runningTools, [])
+        crashed.apply(.sessionStarted(agentSessionId: "s2", cwd: "/p", transcriptPath: nil))
+        XCTAssertNil(crashed.exitCode)
+    }
+
     func testEndedIsStickyUntilSessionStarts() {
         var state = SessionState()
         state.apply(.toolStarted(bash))

@@ -27,6 +27,8 @@ public struct SessionState: Equatable, Sendable {
     /// That prompt whole (cut to `promptTextLimit`), for the AI title written after the first turn.
     public var firstPromptText: String?
     public var endReason: String?
+    /// The process's exit status once it is gone; non-zero means it failed rather than ended on request.
+    public var exitCode: Int32?
     /// When a prompt was last sent, the agent last asked for the user, or a turn last finished. Tool calls and
     /// the status line don't count, so two running sessions don't keep swapping places in the sidebar.
     public var lastActivityAt: Date?
@@ -64,6 +66,7 @@ public struct SessionState: Equatable, Sendable {
             status = .idle
             attentionMessage = nil
             endReason = nil
+            exitCode = nil
 
         case .promptSubmitted(let text):
             if firstPrompt == nil, let line = Self.titleLine(text) {
@@ -146,6 +149,16 @@ public struct SessionState: Equatable, Sendable {
             attentionMessage = nil
             endReason = reason
             status = .ended
+
+        case .processExited(let code):
+            exitCode = code
+            runningTools = []
+            attentionMessage = nil
+            // SessionEnd may have come first and said why; keep that.
+            if status != .ended {
+                endReason = "process_exit"
+                status = .ended
+            }
         }
     }
 

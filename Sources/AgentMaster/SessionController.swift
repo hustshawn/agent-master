@@ -23,6 +23,12 @@ final class SessionController: Identifiable {
     @ObservationIgnored var titleClaimed = false
     /// Filled in on request (Summarize Session); not kept across launches.
     var summary = SummaryState.none
+    /// A turn finished while the user was not looking (ADR 0018); cleared once they look. Not kept across launches.
+    var unseen = false
+    /// The task Haiku last named for the overview's board, after a turn; nil until it has.
+    var item: BoardItem?
+    /// Board cards the user marked "Got it" (their keys); the card comes back when its task changes.
+    var dismissed: Set<String> = []
     @ObservationIgnored let terminal: TerminalSession
     @ObservationIgnored private var translator: HookTranslator
 
@@ -36,10 +42,8 @@ final class SessionController: Identifiable {
         self.resumeHint = resumeHint
         terminal = TerminalSession(launch: launch)
         state.lastActivityAt = lastActivityAt
-        terminal.onExit = { [weak self] _ in
-            guard let self, self.state.status != .ended else { return }
-            self.apply([.sessionEnded(reason: "process_exit")])
-        }
+        // Even after SessionEnd, so a crash during shutdown still reports its exit status.
+        terminal.onExit = { [weak self] code in self?.apply([.processExited(code: code)]) }
     }
 
     func receive(hook payload: JSONValue) {
@@ -71,6 +75,14 @@ final class SessionController: Identifiable {
             subtitle = "\(name) · \(subtitle)"
         }
         return SessionRowModel(id: id, projectPath: projectPath, title: displayTitle,
-                               subtitle: subtitle, status: state.status, lastActivityAt: state.lastActivityAt ?? createdAt)
+                               subtitle: subtitle, status: state.status, lastActivityAt: state.lastActivityAt ?? createdAt,
+                               unseen: unseen)
+    }
+
+    var overviewEntry: OverviewEntry {
+        OverviewEntry(id: id, projectPath: projectPath, title: displayTitle,
+                      agentName: AgentRegistry.agent(id: agentId)?.displayName ?? agentId, status: state.status,
+                      attentionMessage: state.attentionMessage, lastMessage: state.lastMessage, exitCode: state.exitCode,
+                      lastActivityAt: state.lastActivityAt ?? createdAt, unseen: unseen, item: item, dismissed: dismissed)
     }
 }

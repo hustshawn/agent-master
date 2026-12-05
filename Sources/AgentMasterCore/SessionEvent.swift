@@ -16,6 +16,8 @@ public enum SessionEvent: Equatable, Sendable {
     case needsAttention(message: String)
     case turnFinished(lastMessage: String?)
     case sessionEnded(reason: String?)
+    /// The agent's process is gone, with its exit status when it exited normally (nil when a signal killed it).
+    case processExited(code: Int32?)
     /// The agent's empty prompt is on screen before it reported anything (Kiro's V3 engine sends its first hook with
     /// the first prompt); moves a starting session to idle.
     case inputReady

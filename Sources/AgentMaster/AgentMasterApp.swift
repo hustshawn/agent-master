@@ -48,6 +48,7 @@ struct AgentMasterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @AppStorage(InspectorSettings.collapsedKey) private var inspectorCollapsed = InspectorSettings.collapsedByDefault
     @AppStorage(HotkeyMap.storageKey) private var hotkeys = HotkeyMap()
+    @AppStorage(GeneralSettings.overviewKey) private var overviewEnabled = true
 
     var body: some Scene {
         // A single Window, not a WindowGroup: there is one terminal NSView per session, and a second
@@ -75,6 +76,9 @@ struct AgentMasterApp: App {
                 }
             }
             CommandGroup(after: .sidebar) {
+                Button(delegate.model.overviewShowing ? "Hide Overview" : "Show Overview") { delegate.model.toggleOverview() }
+                    .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.showOverview)?.keyboardShortcut)
+                    .disabled(!overviewEnabled)
                 Button(inspectorCollapsed ? "Show Inspector" : "Hide Inspector") { inspectorCollapsed.toggle() }
                     .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.toggleInspector)?.keyboardShortcut)
                 Button("Summarize Session") { delegate.model.selectedId.map(delegate.model.summarize) }

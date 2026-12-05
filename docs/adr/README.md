@@ -22,3 +22,4 @@
 | [0015](0015-codex-model-list.md) | Codex 和 Kiro 的默认模型从 CLI 自己的模型列表里选 | 已接受 |
 | [0016](0016-ai-session-titles.md) | 会话标题在第一轮后由 AI 起 | 已接受 |
 | [0017](0017-approvals-policies-and-notifications.md) | 原生审批、会话策略与"需要你"通知 | 已接受 |
+| [0018](0018-session-overview.md) | 会话看板：哪些事等你处理 | 已接受 |

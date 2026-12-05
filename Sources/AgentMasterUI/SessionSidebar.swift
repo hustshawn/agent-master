@@ -9,15 +9,18 @@ public struct SessionRowModel: Identifiable, Equatable {
     public let subtitle: String
     public let status: SessionStatus
     public let lastActivityAt: Date
+    /// A turn finished while the user was not looking (ADR 0018).
+    public let unseen: Bool
 
     public init(id: String, projectPath: String, title: String, subtitle: String = "", status: SessionStatus,
-                lastActivityAt: Date) {
+                lastActivityAt: Date, unseen: Bool = false) {
         self.id = id
         self.projectPath = projectPath
         self.title = title
         self.subtitle = subtitle
         self.status = status
         self.lastActivityAt = lastActivityAt
+        self.unseen = unseen
     }
 }
 
@@ -134,6 +137,9 @@ public struct SessionSidebar: View {
     let onSummarize: (String) -> Void
     /// What is held with 1…9 to pick a row; ⌘ unless changed in Settings.
     let switchModifiers: Hotkey
+    /// The Overview row at the top (ADR 0018); nil while it is turned off in Settings.
+    let overview: SidebarOverview?
+    let onShowOverview: () -> Void
     /// Project paths whose rows are hidden; kept for this run only.
     @State private var collapsed: Set<String> = []
     @State private var rename = RenameState()
@@ -148,7 +154,8 @@ public struct SessionSidebar: View {
                 onNewSession: @escaping (String?) -> Void,
                 onClose: @escaping (String) -> Void, onRename: @escaping (String, String) -> Void,
                 onSummarize: @escaping (String) -> Void = { _ in },
-                switchModifiers: Hotkey = HotkeyMap.defaultSwitchModifiers) {
+                switchModifiers: Hotkey = HotkeyMap.defaultSwitchModifiers,
+                overview: SidebarOverview? = nil, onShowOverview: @escaping () -> Void = {}) {
         self.rows = rows
         self._selection = selection
         self.onNewSession = onNewSession
@@ -156,12 +163,18 @@ public struct SessionSidebar: View {
         self.onRename = onRename
         self.onSummarize = onSummarize
         self.switchModifiers = switchModifiers
+        self.overview = overview
+        self.onShowOverview = onShowOverview
     }
 
     public var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    if let overview {
+                        overviewRow(overview)
+                        HairLine().padding(.vertical, 8)
+                    }
                     ForEach(Array(SessionGrouping.group(rows).enumerated()), id: \.element.id) { index, group in
                         if index > 0 { HairLine().padding(.vertical, 8) }
                         groupHeader(group)
@@ -246,6 +259,7 @@ public struct SessionSidebar: View {
                     Image(systemName: "folder").font(.system(size: 14)).foregroundStyle(Palette.muted)
                     Text(group.name).font(MuseFont.groupTitle).foregroundStyle(Palette.text).lineLimit(1)
                     Spacer(minLength: 4)
+                    if collapsed.contains(group.id) && group.rows.contains(where: \.unseen) { UnseenDot() }
                     Text("\(group.rows.count)").font(MuseFont.small).foregroundStyle(Palette.muted)
                 }
                 .contentShape(Rectangle())
@@ -265,7 +279,8 @@ public struct SessionSidebar: View {
     private func sessionRow(_ row: SessionRowModel) -> some View {
         let editing = rename.editingId == row.id
         // While a row is a text field its own clicks belong to the field, not to select or rename.
-        return SessionRow(row: row, selected: row.id == selection, editing: editing, draft: $rename.draft,
+        return SessionRow(row: row, selected: row.id == selection && overview?.active != true, editing: editing,
+                          draft: $rename.draft,
                           shortcut: showsShortcuts ? SessionShortcuts.digits(for: visibleIds)[row.id]
                               .map { currentSwitchModifiers.symbols + "\($0)" } : nil,
                           onClose: { onClose(row.id) },
@@ -278,6 +293,25 @@ public struct SessionSidebar: View {
                 Button("Summarize Session") { onSummarize(row.id) }
                 Button("Close Session") { onClose(row.id) }
             }
+    }
+
+    private func overviewRow(_ overview: SidebarOverview) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.grid.2x2").font(.system(size: 14)).foregroundStyle(Palette.muted).frame(width: 16)
+            Text("Overview").font(MuseFont.groupTitle).foregroundStyle(Palette.text)
+            Spacer(minLength: 4)
+            if overview.waiting > 0 {
+                Text("\(overview.waiting)").font(MuseFont.small.bold()).foregroundStyle(Palette.bg)
+                    .padding(.horizontal, 7).padding(.vertical, 1)
+                    .background(Capsule().fill(Palette.accent))
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 6).fill(overview.active ? Palette.selection : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onShowOverview)
+        .help(overview.shortcut.map { "Overview (\($0))" } ?? "Overview")
     }
 
     private func beginRename(_ row: SessionRowModel) {
@@ -332,6 +366,8 @@ struct SessionRow: View {
                     .foregroundStyle(selected ? Palette.text : Palette.muted)
                     .padding(.horizontal, 7).padding(.vertical, 2)
                     .overlay(Capsule().stroke(selected ? Palette.text.opacity(0.6) : Palette.faint, lineWidth: 1))
+            } else if row.unseen && !hovering {
+                UnseenDot().help("Finished while you were away")
             } else if hovering && !editing {
                 // Only there on hover, so a resting row gives its whole width to the title.
                 Button(action: onClose) {
@@ -347,5 +383,26 @@ struct SessionRow: View {
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Palette.selection : .clear))
         .contentShape(Rectangle())
+    }
+}
+
+/// The sidebar's Overview row: how many sessions wait on the user, and whether the overview is showing.
+public struct SidebarOverview: Equatable {
+    public let waiting: Int
+    public let active: Bool
+    /// The shortcut, shown in the row's tooltip.
+    public let shortcut: String?
+
+    public init(waiting: Int, active: Bool, shortcut: String?) {
+        self.waiting = waiting
+        self.active = active
+        self.shortcut = shortcut
+    }
+}
+
+/// A turn finished in a session the user has not looked at since.
+struct UnseenDot: View {
+    var body: some View {
+        Circle().fill(Palette.accent).frame(width: 7, height: 7)
     }
 }

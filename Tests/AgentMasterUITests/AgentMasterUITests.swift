@@ -261,4 +261,10 @@ final class AgentMasterUITests: XCTestCase {
         XCTAssertEqual(NewSessionForm.initialAgentId([claude, kiro]), "claude", "none installed: the first, with Start disabled")
         XCTAssertEqual(NewSessionForm.initialAgentId([]), "")
     }
+
+    func testOverviewHeadlineCountsTheSessionsWaiting() {
+        XCTAssertEqual(OverviewScreen.headline(waiting: 0), "Nothing needs you")
+        XCTAssertEqual(OverviewScreen.headline(waiting: 1), "1 thing needs you")
+        XCTAssertEqual(OverviewScreen.headline(waiting: 3), "3 things need you")
+    }
 }

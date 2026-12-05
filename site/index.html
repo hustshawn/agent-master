@@ -93,7 +93,19 @@
   @keyframes shimmer { from { background-position: 110% 0; } to { background-position: -110% 0; } }
 
   .shot { margin-top: 0; margin-bottom: 120px; }
-  .shot img { border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .7); }
+  .shot img, .screenshot img { border-radius: 12px; border: 1px solid var(--line); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .7); }
+  .screenshot { margin: 56px 0 0; }
+  .video { position: relative; display: block; aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden; background: #000;
+    border: 1px solid var(--line); box-shadow: 0 30px 80px -30px rgba(0, 0, 0, .7); }
+  .video img, .video iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; border-radius: 0; box-shadow: none; }
+  /* Lined up with the poster's own text, under it, so it covers none of it. */
+  .play { position: absolute; left: 6.4%; top: 74%; width: clamp(40px, 7.5%, 88px); aspect-ratio: 1; border-radius: 50%;
+    background: var(--accent); box-shadow: 0 10px 40px rgba(90, 160, 255, .45); transition: transform .2s; }
+  .play::after { content: ""; position: absolute; left: 40%; top: 50%; transform: translateY(-50%);
+    border-style: solid; border-width: 0.6em 0 0.6em 1em; border-color: transparent transparent transparent #0d1b2e;
+    font-size: clamp(12px, 1.4vw, 22px); }
+  .video:hover .play, .video:focus-visible .play { transform: scale(1.08); }
+  .shot figcaption { margin-top: 14px; color: var(--faint); font-size: 14px; text-align: center; }
 
   /* Body sections */
   section.wrap { padding-bottom: 112px; }
@@ -217,8 +229,14 @@
   </div>
 
   <figure class="wrap shot">
-    <img src="images/main-window.png" width="2000" height="1272"
-         alt="AgentMaster with Kiro, Codex and Claude Code sessions in the sidebar, a Claude Code session in the middle and its file changes in the inspector">
+    <a class="video" id="video" href="https://www.youtube.com/watch?v=oKhGsniXU2Q" data-youtube="oKhGsniXU2Q">
+      <img src="images/video-poster.jpg" width="1920" height="1080" alt="AgentMaster: every coding agent in one window">
+      <span class="play" aria-hidden="true"></span>
+      <span class="visually-hidden"><span lang="en">Play the 1-minute video</span><span lang="zh-CN">播放 1 分钟视频</span></span>
+    </a>
+    <figcaption>
+      <span lang="en">The 1-minute tour (in Chinese)</span><span lang="zh-CN">1 分钟看完 AgentMaster</span>
+    </figcaption>
   </figure>
 
   <section class="wrap">
@@ -244,6 +262,10 @@
         <p><span lang="en">If AgentMaster isn't running, every agent behaves exactly as usual.</span><span lang="zh-CN">AgentMaster 没开的时候，每个 agent 都跟平时一模一样。</span></p>
       </div>
     </div>
+    <figure class="screenshot">
+      <img src="images/main-window.png" width="2000" height="1272" loading="lazy"
+           alt="AgentMaster with Kiro, Codex and Claude Code sessions in the sidebar, a Claude Code session in the middle and its file changes in the inspector">
+    </figure>
   </section>
 
   <section class="wrap" id="features">
@@ -378,6 +400,18 @@
         button.timer = setTimeout(function () { button.classList.remove("copied"); live.textContent = ""; }, 1500);
       }, selectIt);
     });
+  });
+
+  // The video: nothing loads from YouTube until it is clicked; then the poster becomes the player.
+  document.getElementById("video").addEventListener("click", function (event) {
+    event.preventDefault();
+    var frame = document.createElement("iframe");
+    frame.src = "https://www.youtube-nocookie.com/embed/" + this.dataset.youtube + "?autoplay=1&rel=0";
+    frame.title = "AgentMaster";
+    frame.allow = "autoplay; encrypted-media; picture-in-picture; fullscreen";
+    frame.allowFullscreen = true;
+    this.replaceChildren(frame);
+    this.removeAttribute("href");
   });
 
   // The hero's one moment: the sessions settle the way they do in the app. Codex finishes,

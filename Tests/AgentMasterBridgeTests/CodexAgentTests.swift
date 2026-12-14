@@ -129,7 +129,8 @@ final class CodexAgentTests: XCTestCase {
         let flags = stride(from: 1, to: args.count, by: 2).map { args[$0] }
         let configs = stride(from: 1, to: args.count, by: 2).map { args[$0 + 1] }
         XCTAssertEqual(Set(flags), ["-c"])
-        XCTAssertEqual(configs.count, 11)
+        XCTAssertEqual(configs.count, 9)
+        XCTAssertFalse(configs.contains { $0.hasPrefix("hooks.PostToolUseFailure=") || $0.hasPrefix("hooks.Notification=") })
         XCTAssertTrue(configs.contains(#"hooks.SessionStart=[{hooks=[{type="command",command="'/A M/hook' hook"}]}]"#))
         XCTAssertTrue(configs.contains(
             #"hooks.PermissionRequest=[{matcher="*",hooks=[{type="command",command="'/A M/hook' hook",timeout=600}]}]"#))

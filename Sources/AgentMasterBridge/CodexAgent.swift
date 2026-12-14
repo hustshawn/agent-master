@@ -128,9 +128,12 @@ public struct CodexAgent: AgentKind {
         Self.hookArguments(command: plan.command)
     }
 
+    /// Claude Code events Codex has no hook for; Codex refuses to start on an unknown `hooks.*` key.
+    static let unsupportedHookEvents: Set<String> = ["PostToolUseFailure", "Notification"]
+
     static func hookArguments(command: String) -> [String] {
         var args = ["--dangerously-bypass-hook-trust"]
-        for event in HookPlan.events {
+        for event in HookPlan.events where !unsupportedHookEvents.contains(event.name) {
             var hook = "type=\"command\",command=\(tomlString(command))"
             if let timeout = event.timeout { hook += ",timeout=\(timeout)" }
             let matcher = event.matcher.map { "matcher=\(tomlString($0))," } ?? ""

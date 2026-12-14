@@ -6,9 +6,10 @@ final class SessionOverviewTests: XCTestCase {
 
     private func entry(_ id: String, project: String = "/p/a", status: SessionStatus = .idle, minutesAgo: Double = 1,
                        unseen: Bool = false, exitCode: Int32? = nil, attention: String? = nil,
-                       lastMessage: String? = nil, item: BoardItem? = nil, dismissed: Set<String> = []) -> OverviewEntry {
+                       lastMessage: String? = nil, item: BoardItem? = nil, dismissed: Set<String> = [],
+                       endReason: String? = nil) -> OverviewEntry {
         OverviewEntry(id: id, projectPath: project, title: "title-\(id)", agentName: "Claude Code", status: status,
-                      attentionMessage: attention, lastMessage: lastMessage, exitCode: exitCode,
+                      attentionMessage: attention, lastMessage: lastMessage, exitCode: exitCode, endReason: endReason,
                       lastActivityAt: now.addingTimeInterval(-minutesAgo * 60), unseen: unseen, item: item,
                       dismissed: dismissed)
     }
@@ -67,6 +68,10 @@ final class SessionOverviewTests: XCTestCase {
         XCTAssertEqual(SessionOverview.card(for: entry("a", status: .ended, exitCode: 1), now: now)?.asks, ["Exited with code 1"])
         XCTAssertNil(card(entry("a", status: .ended, exitCode: 0, item: item("Build", .doing))))
         XCTAssertNil(card(entry("a", status: .ended)))
+        // Killed by a signal: no exit code, and no SessionEnd came first.
+        let killed = SessionOverview.card(for: entry("a", status: .ended, endReason: "process_exit"), now: now)
+        XCTAssertEqual(killed?.asks, ["Exited unexpectedly"])
+        XCTAssertNil(card(entry("a", status: .ended, endReason: "prompt_input_exit")), "the agent ended on its own")
     }
 
     func testADismissedCardStaysAwayUntilItChanges() {

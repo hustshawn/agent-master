@@ -14,11 +14,15 @@ final class TerminalKitTests: XCTestCase {
     func testSelectionSurvivesOutputAndEndsWithAClick() {
         let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         view.feed(text: "hello world\r\n")
-        view.selectAll(nil)
+        // The user selects earlier output while the agent's spinner redraws the line below it.
+        view.setSelectionRange(start: Position(col: 0, row: 0), end: Position(col: 11, row: 0))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))   // mouse reporting changes on the main queue
         view.feed(text: "⠋ Working…\r")
-        XCTAssertTrue(view.selection.active)
+        view.feed(text: "⠙ Working…\r")
+        XCTAssertTrue(view.selectionActive)
         XCTAssertFalse(view.allowMouseReporting)
-        view.selection.active = false
+        view.selectNone()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
         XCTAssertTrue(view.allowMouseReporting)
     }
 
@@ -55,7 +59,8 @@ final class TerminalKitTests: XCTestCase {
     }
 
     func testExitReportsTheProcessExitStatus() {
-        for (script, expected) in [("exit 0", Int32(0)), ("exit 3", 3), ("kill -9 $$", 128 + 9)] {
+        // SwiftTerm reports the exit code, or nil when a signal ended the process.
+        for (script, expected) in [("exit 0", Int32?(0)), ("exit 3", 3), ("kill -9 $$", nil)] {
             let session = TerminalSession(launch: TerminalLaunch(executable: "/bin/sh", args: ["-c", script],
                                                                  environment: ["PATH": "/usr/bin:/bin"], currentDirectory: "/"))
             let exited = expectation(description: script)
@@ -64,8 +69,6 @@ final class TerminalKitTests: XCTestCase {
             wait(for: [exited], timeout: 10)
             XCTAssertEqual(code, expected, script)
         }
-        XCTAssertEqual(TerminalSession.exitCode(waitStatus: 0x0300), 3)
-        XCTAssertEqual(TerminalSession.exitCode(waitStatus: 0x000b), 128 + 11)   // SIGSEGV
     }
 
     func testPastingAnImageOnlyClipboardSendsCtrlV() throws {
@@ -103,10 +106,11 @@ final class TerminalKitTests: XCTestCase {
         let file = dir.appendingPathComponent("Sources/Foo.swift")
         try Data().write(to: file)
 
-        // What SwiftTerm detects in `Edited Sources/Foo.swift:12.` at the end of a line.
+        // The word under column 10 of `Edited Sources/Foo.swift:12.` at the end of a line.
         let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
         view.feed(text: "Edited Sources/Foo.swift:12.")
-        let detected = try XCTUnwrap(view.getTerminal().link(at: .screen(Position(col: 10, row: 0)), mode: .explicitAndImplicit))
+        let row = try XCTUnwrap(view.terminalStateSnapshot().visibleRows.first { $0.row == 0 })
+        let detected = try XCTUnwrap(AgentTerminalView.word(in: row.text, cellWidths: row.cellWidths, col: 10))
         XCTAssertEqual(detected, "Sources/Foo.swift:12.")
 
         for link in [detected, "Sources/Foo.swift", "./Sources/Foo.swift:12:5", file.path, "\(file.path),"] {
@@ -133,7 +137,8 @@ final class TerminalKitTests: XCTestCase {
         view.workingDirectory = dir.path
         view.feed(text: "see Sources/A.swift:12 and Package.swift\r\n")
         let size = view.getOptimalFrameSize()
-        let cell = CGSize(width: size.width / CGFloat(view.getTerminal().cols), height: size.height / CGFloat(view.getTerminal().rows))
+        let dims = view.terminalStateSnapshot().dimensions
+        let cell = CGSize(width: size.width / CGFloat(dims.cols), height: size.height / CGFloat(dims.rows))
         func point(col: Int) -> NSPoint { NSPoint(x: (CGFloat(col) + 0.5) * cell.width, y: view.bounds.height - cell.height / 2) }
 
         XCTAssertEqual(view.fileURL(at: point(col: 8))?.path, dir.appendingPathComponent("Sources/A.swift").standardizedFileURL.path)
@@ -144,8 +149,21 @@ final class TerminalKitTests: XCTestCase {
         menu.update()
         XCTAssertEqual(menu.items.map(\.title), ["Show in Finder", "Open"])
         XCTAssertTrue(menu.items.allSatisfy(\.isEnabled))
-        XCTAssertNil(view.fileURL(at: point(col: 30)))
-        view.selection.selectWordOrExpression(at: Position(col: 30, row: 0), in: view.getTerminal().buffer)
+        // A bare file name under the pointer, no selection needed.
         XCTAssertEqual(view.fileURL(at: point(col: 30))?.path, dir.appendingPathComponent("Package.swift").standardizedFileURL.path)
+        XCTAssertNil(view.fileURL(at: point(col: 23)), "\"and\" is no file")
+        // The selection comes first, wherever the pointer is.
+        view.setSelectionRange(start: Position(col: 4, row: 0), end: Position(col: 19, row: 0))   // the end is exclusive
+        XCTAssertEqual(view.fileURL(at: point(col: 30))?.path, dir.appendingPathComponent("Sources/A.swift").standardizedFileURL.path)
+    }
+
+    func testTheWordUnderAColumnCountsWideCharactersAsTwoCells() {
+        // 改了 `Sources/A.swift`，看下  — each CJK character and the full-width comma take two cells.
+        let text = "改了 `Sources/A.swift`，看下"
+        let widths = text.flatMap { ch -> [Int] in ch.unicodeScalars.first!.value > 0x2E80 ? [2, 0] : [1] }
+        XCTAssertEqual(AgentTerminalView.word(in: text, cellWidths: widths, col: 6), "Sources/A.swift")
+        XCTAssertEqual(AgentTerminalView.word(in: text, cellWidths: widths, col: 1), "改了", "the second cell of a wide character")
+        XCTAssertNil(AgentTerminalView.word(in: text, cellWidths: widths, col: 4), "a space")
+        XCTAssertNil(AgentTerminalView.word(in: text, cellWidths: widths, col: 200))
     }
 }

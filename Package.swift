@@ -49,7 +49,7 @@ let package = Package(
 // The Mac app (AppKit, SwiftUI, SwiftTerm) builds only on macOS; Linux gets the server and what it shares.
 #if os(macOS)
 package.products.insert(.executable(name: "AgentMaster", targets: ["AgentMaster"]), at: 0)
-package.dependencies.insert(.package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.18.0"), at: 0)
+package.dependencies.insert(.package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.6"), at: 0)
 package.targets += [
     .target(name: "TerminalKit", dependencies: ["AgentMasterCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
     .target(name: "AgentMasterUI", dependencies: ["AgentMasterCore"]),

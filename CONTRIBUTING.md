@@ -4,7 +4,7 @@ How to build, test and release AgentMaster, and how the code is laid out. Instal
 
 ## Requirements
 
-- The Mac app: macOS 14 or later and Xcode 15.4 (Swift 5.10) or later. Xcode 26 and later download the Metal toolchain separately; if the build fails with "missing Metal Toolchain" (SwiftTerm has a Metal shader), run `xcodebuild -downloadComponent MetalToolchain` once.
+- The Mac app: macOS 14 or later and Xcode 26 (Swift 6.2) or later, which SwiftTerm 1.99 needs. Xcode 26 downloads the Metal toolchain separately; if the build fails with "missing Metal Toolchain" (SwiftTerm has a Metal shader), run `xcodebuild -downloadComponent MetalToolchain` once.
 - The web edition's server on Linux: Swift 6.
 - At least one [supported agent](README.md#requirements) to try a change against.
 

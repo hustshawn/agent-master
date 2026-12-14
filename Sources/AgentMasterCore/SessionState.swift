@@ -27,7 +27,7 @@ public struct SessionState: Equatable, Sendable {
     /// That prompt whole (cut to `promptTextLimit`), for the AI title written after the first turn.
     public var firstPromptText: String?
     public var endReason: String?
-    /// The process's exit status once it is gone; non-zero means it failed rather than ended on request.
+    /// The process's exit code once it is gone (nil after a signal); non-zero means it failed rather than ended on request.
     public var exitCode: Int32?
     /// When a prompt was last sent, the agent last asked for the user, or a turn last finished. Tool calls and
     /// the status line don't count, so two running sessions don't keep swapping places in the sidebar.

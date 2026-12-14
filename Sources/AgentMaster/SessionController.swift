@@ -83,6 +83,7 @@ final class SessionController: Identifiable {
         OverviewEntry(id: id, projectPath: projectPath, title: displayTitle,
                       agentName: AgentRegistry.agent(id: agentId)?.displayName ?? agentId, status: state.status,
                       attentionMessage: state.attentionMessage, lastMessage: state.lastMessage, exitCode: state.exitCode,
+                      endReason: state.endReason,
                       lastActivityAt: state.lastActivityAt ?? createdAt, unseen: unseen, item: item, dismissed: dismissed)
     }
 }

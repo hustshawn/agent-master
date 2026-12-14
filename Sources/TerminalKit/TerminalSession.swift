@@ -6,10 +6,12 @@ import SwiftTerm
 @MainActor
 public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     public let view: AgentTerminalView
-    /// With the exit status as a shell reports it (`$?`): the exit code, or 128 + the signal that killed it.
+    /// With the exit code, or nil when a signal ended the process (SwiftTerm decodes the wait status).
     public var onExit: ((Int32?) -> Void)?
     public var onTitle: ((String) -> Void)?
     public private(set) var isRunning = false
+    /// ⌘V with an image-only clipboard; see `AgentTerminalView.pasteImage(for:)`.
+    private var pasteMonitor: Any?
 
     public init(launch: TerminalLaunch) {
         view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
@@ -21,6 +23,14 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
         view.startProcess(executable: launch.executable, args: launch.args, environment: launch.environmentStrings,
                           execName: nil, currentDirectory: launch.currentDirectory)
         isRunning = true
+        pasteMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak view] event in
+            guard let view, view.pasteImage(for: event) else { return event }
+            return nil
+        }
+    }
+
+    deinit {
+        if let pasteMonitor { NSEvent.removeMonitor(pasteMonitor) }
     }
 
     public func terminate() {
@@ -28,17 +38,10 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
         view.terminate()
     }
 
-    private func finished(_ waitStatus: Int32?) {
+    private func finished(_ exitCode: Int32?) {
         guard isRunning else { return }
         isRunning = false
-        onExit?(waitStatus.map(Self.exitCode(waitStatus:)))
-    }
-
-    /// SwiftTerm's forkpty path hands over `waitpid`'s raw status, where `exit 3` reads 768. Swift has no
-    /// WIFEXITED/WEXITSTATUS, so this decodes the same bits.
-    static func exitCode(waitStatus: Int32) -> Int32 {
-        let signal = waitStatus & 0x7f
-        return signal == 0 ? (waitStatus >> 8) & 0xff : 128 + signal
+        onExit?(exitCode)
     }
 
     nonisolated public func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}

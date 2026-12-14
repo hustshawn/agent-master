@@ -35,14 +35,16 @@ public struct OverviewEntry: Identifiable, Equatable, Sendable {
     public let attentionMessage: String?
     public let lastMessage: String?
     public let exitCode: Int32?
+    /// Why it ended: a SessionEnd reason, or "process_exit" when the process went first.
+    public let endReason: String?
     public let lastActivityAt: Date
     public let unseen: Bool
     public let item: BoardItem?
     public let dismissed: Set<String>
 
     public init(id: String, projectPath: String, title: String, agentName: String, status: SessionStatus,
-                attentionMessage: String?, lastMessage: String?, exitCode: Int32?, lastActivityAt: Date,
-                unseen: Bool, item: BoardItem?, dismissed: Set<String> = []) {
+                attentionMessage: String?, lastMessage: String?, exitCode: Int32?, endReason: String? = nil,
+                lastActivityAt: Date, unseen: Bool, item: BoardItem?, dismissed: Set<String> = []) {
         self.id = id
         self.projectPath = projectPath
         self.title = title
@@ -51,6 +53,7 @@ public struct OverviewEntry: Identifiable, Equatable, Sendable {
         self.attentionMessage = attentionMessage
         self.lastMessage = lastMessage
         self.exitCode = exitCode
+        self.endReason = endReason
         self.lastActivityAt = lastActivityAt
         self.unseen = unseen
         self.item = item
@@ -114,8 +117,14 @@ public enum SessionOverview {
         let card: BoardCard?
         switch entry.status {
         case .ended:
-            guard let code = entry.exitCode, code != 0 else { return nil }
-            card = make(.needsYou, progress: firstLine(entry.lastMessage), asks: ["Exited with code \(code)"])
+            // A non-zero exit, or a process gone without a code (a signal) before the agent said it was ending.
+            if let code = entry.exitCode, code != 0 {
+                card = make(.needsYou, progress: firstLine(entry.lastMessage), asks: ["Exited with code \(code)"])
+            } else if entry.exitCode == nil && entry.endReason == "process_exit" {
+                card = make(.needsYou, progress: firstLine(entry.lastMessage), asks: ["Exited unexpectedly"])
+            } else {
+                return nil
+            }
         case .needsAttention:
             card = make(.needsYou, progress: item?.progress, asks: [entry.attentionMessage ?? "Needs you"])
         case .running, .starting:

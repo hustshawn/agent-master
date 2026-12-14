@@ -1,31 +1,37 @@
 import AppKit
 import SwiftTerm
 
-/// The terminal every session runs in. It handles ⌘V itself: SwiftUI disables Edit → Paste when the
-/// clipboard holds only an image (a screenshot), so the shortcut would never reach the terminal.
+/// The terminal every session runs in. ⌘V with only an image on the clipboard (a screenshot) is handled through
+/// `pasteImage(for:)`: SwiftUI disables Edit → Paste then, so the shortcut would never reach the terminal.
 public final class AgentTerminalView: LocalProcessTerminalView {
     /// Where relative paths in the output are resolved from: the session's project directory.
     var workingDirectory = FileManager.default.homeDirectoryForCurrentUser.path
 
-    public override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        guard window?.firstResponder === self,
+    /// ⌘V in this focused terminal with an image and no text on the clipboard: sends the agent's paste key and
+    /// returns true. Anything else returns false and goes on as usual. SwiftTerm 1.99 no longer lets
+    /// `performKeyEquivalent` be overridden, so `TerminalSession` calls this from a key-down monitor.
+    func pasteImage(for event: NSEvent) -> Bool {
+        guard window?.firstResponder === self, window?.isKeyWindow == true,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command,
-              event.charactersIgnoringModifiers == "v"
-        else { return super.performKeyEquivalent(with: event) }
-        if let bytes = Self.pasteInput(pasteboard: .general, kittyKeyboard: !getTerminal().keyboardEnhancementFlags.isEmpty) {
-            send(txt: bytes)
-        } else {
-            paste(self)
-        }
+              event.charactersIgnoringModifiers == "v",
+              let bytes = Self.pasteInput(pasteboard: .general, kittyKeyboard: !keyboardModes.kittyFlags.isEmpty)
+        else { return false }
+        send(txt: bytes)
         return true
     }
 
     /// SwiftTerm drops the selection on every chunk of output while mouse reporting is allowed, so a running
     /// agent's spinner clears it before ⌘C. Mouse reporting is held off while something is selected; the click
-    /// or key press that ends the selection turns it back on.
-    public override func selectionChanged(source: Terminal) {
+    /// or key press that ends the selection turns it back on. SwiftTerm calls this holding its terminal lock,
+    /// maybe off the main thread, and `selectionActive` takes that lock, so it is read on the main queue after.
+    public nonisolated override func selectionChanged(source: Terminal) {
         super.selectionChanged(source: source)
-        allowMouseReporting = !selection.active
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.allowMouseReporting = !self.selectionActive
+            }
+        }
     }
 
     /// Files and folders dropped from Finder are typed in as their paths, the way Terminal does it.
@@ -36,7 +42,7 @@ public final class AgentTerminalView: LocalProcessTerminalView {
     public override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         let urls = Self.fileURLs(on: sender.draggingPasteboard)
         guard !urls.isEmpty else { return false }
-        send(txt: Self.dropInput(for: urls, bracketedPaste: getTerminal().bracketedPasteMode))
+        send(txt: Self.dropInput(for: urls, bracketedPaste: terminalStateSnapshot().bracketedPasteMode))
         return true
     }
 
@@ -54,17 +60,18 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         return bracketedPaste ? "\u{1b}[200~\(text)\u{1b}[201~" : text
     }
 
-    /// SwiftTerm opens a clicked path with `URL(string:)`, and a URL with no scheme fails in Finder with -50.
-    public override func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
-        if let url = Self.linkURL(link, relativeTo: workingDirectory) {
+    /// ⌘-click. SwiftTerm checks a link against its own policy before opening it, which a path relative to the
+    /// project (`Sources/A.swift:12`) does not pass; resolve the link as it was printed instead.
+    public override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        if let url = Self.linkURL(request.link, relativeTo: workingDirectory) {
             NSWorkspace.shared.open(url)
         } else {
             NSSound.beep()
         }
     }
 
-    /// Right-clicking a path offers to show it in Finder or open it. The selection is tried first, so a bare file
-    /// name SwiftTerm does not take for a path (`Package.swift`) works once double-clicked.
+    /// Right-clicking a path offers to show it in Finder or open it. The selection is tried first, then the word
+    /// under the pointer.
     public override func menu(for event: NSEvent) -> NSMenu? {
         guard let url = fileURL(at: convert(event.locationInWindow, from: nil)) else { return super.menu(for: event) }
         let menu = NSMenu()
@@ -87,20 +94,40 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         NSWorkspace.shared.open(url)
     }
 
-    /// The existing file named by the selection, or else by the path or link under `point`.
+    /// The existing file named by the selection, or else by the word under `point`.
     func fileURL(at point: NSPoint) -> URL? {
-        let terminal = getTerminal()
+        let state = terminalStateSnapshot()
+        let cols = state.dimensions.cols, rows = state.dimensions.rows
         let frame = getOptimalFrameSize()
         let scroller = subviews.contains { $0 is NSScroller && !$0.isHidden }
             ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle) : 0
-        let cellWidth = (frame.width - scroller) / CGFloat(terminal.cols)
-        let cellHeight = frame.height / CGFloat(terminal.rows)
-        let cell = Position(col: Int(point.x / cellWidth), row: Int((bounds.height - point.y) / cellHeight))
-        let candidates = [selection.active ? getSelection() : nil,
-                          terminal.link(at: .screen(cell), mode: .explicitAndImplicit)]
+        let cellWidth = (frame.width - scroller) / CGFloat(cols)
+        let cellHeight = frame.height / CGFloat(rows)
+        let col = Int(point.x / cellWidth), row = Int((bounds.height - point.y) / cellHeight)
+        let line = state.visibleRows.first { $0.row == row }
+        let candidates = [selectionActive ? getSelection() : nil,
+                          line.flatMap { Self.word(in: $0.text, cellWidths: $0.cellWidths, col: col) }]
         return candidates.lazy.compactMap { $0 }
             .compactMap { Self.linkURL($0, relativeTo: self.workingDirectory) }
             .first { $0.isFileURL }
+    }
+
+    /// The word at column `col` of a row: the run of characters between blanks, quotes, backticks, brackets and
+    /// full-width punctuation, which output puts around paths (CJK characters stay, since paths can hold them).
+    /// `cellWidths` has one entry per column: 2 for the first cell of a wide character, 0 for its second.
+    static func word(in text: String, cellWidths: [Int], col: Int) -> String? {
+        let chars = Array(text)
+        guard col >= 0, col < cellWidths.count else { return nil }
+        var index = 0
+        for c in 0..<col where cellWidths[c] != 0 { index += 1 }
+        if cellWidths[col] == 0 { index -= 1 }   // the second half of a wide character
+        let stops = Set("\"'`()[]{}<>“”‘’「」『』（）【】《》，。、：；！？")
+        func isStop(_ ch: Character) -> Bool { ch.isWhitespace || stops.contains(ch) }
+        guard index >= 0, index < chars.count, !isStop(chars[index]) else { return nil }
+        var start = index, end = index
+        while start > 0, !isStop(chars[start - 1]) { start -= 1 }
+        while end + 1 < chars.count, !isStop(chars[end + 1]) { end += 1 }
+        return String(chars[start...end])
     }
 
     /// A URL with a scheme as is; a path as a file URL, relative to `directory`. A trailing `:line:col` or

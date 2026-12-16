@@ -180,7 +180,7 @@ struct MainWindow: View {
             Label("\(board.doing.count) in progress", systemImage: "circle.dotted")
             if board.waiting > 0 {
                 Button { model.showingOverview = true } label: {
-                    Label("\(board.waiting) waiting", systemImage: "exclamationmark.circle").foregroundStyle(.orange)
+                    Label("\(board.waiting) waiting", systemImage: "exclamationmark.circle").foregroundStyle(Palette.warning)
                 }.buttonStyle(.plain).disabled(!overviewEnabled)
             }
             Spacer()
@@ -190,7 +190,20 @@ struct MainWindow: View {
                 if session.state.usage != nil || session.state.permissionMode != nil {
                     SessionUsage(usage: session.state.usage, mode: session.state.permissionMode)
                 }
+                Divider().frame(height: 15)
             }
+            Menu {
+                AppearancePicker(selection: Binding(get: { model.appearance }, set: { mode in
+                    model.appearance = mode
+                    AppAppearance.saved = mode
+                }))
+                .pickerStyle(.inline)
+            } label: {
+                Image(systemName: model.appearance.icon).font(.system(size: 14)).frame(width: 26, height: 26)
+            }
+            .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            .accessibilityLabel("Appearance").accessibilityValue(model.appearance.rawValue)
+            .help("Appearance (\(model.appearance.rawValue))")
         }
         .font(.system(size: 12)).lineLimit(1).foregroundStyle(Palette.muted).padding(.horizontal, 15)
         .frame(height: 32).background(Palette.panel)

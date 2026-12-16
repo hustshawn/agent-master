@@ -5,7 +5,7 @@ import AgentMasterUI
 
 /// Defaults for new sessions, one page per agent. Values live in UserDefaults via AgentPreferenceStore.
 struct SettingsView: View {
-    let model: AppModel
+    @Bindable var model: AppModel
     @State private var preferences: [String: AgentPreferences] = [:]
     @State private var selection = AgentRegistry.defaultAgent.id
     @State private var restoreSessions = true
@@ -43,6 +43,9 @@ struct SettingsView: View {
                 prefs.values[optionId] = value
                 preferences[agentId] = prefs
             }, selection: $selection, onReset: resetPage, onCancel: close, onSave: save) {
+            Section {
+                AppearancePicker(selection: $model.appearance).pickerStyle(.segmented)
+            }
             Section {
                 Toggle(isOn: $restoreSessions) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -128,6 +131,7 @@ struct SettingsView: View {
             }
         }
         .onAppear(perform: load)
+        .onDisappear { model.appearance = AppAppearance.saved }
     }
 
     private func load() {
@@ -151,6 +155,7 @@ struct SettingsView: View {
     private func resetPage() {
         switch selection {
         case "general":
+            model.appearance = .dark
             restoreSessions = true
             aiSessionTitles = true
             overview = true
@@ -171,10 +176,12 @@ struct SettingsView: View {
     }
 
     private func close() {
+        model.appearance = AppAppearance.saved
         NSApp.keyWindow?.performClose(nil)
     }
 
     private func save() {
+        AppAppearance.saved = model.appearance
         for (id, prefs) in preferences {
             guard let agent = AgentRegistry.agent(id: id) else { continue }
             for option in agent.options(environment: model.capturedEnvironment ?? [:]) {

@@ -56,7 +56,6 @@ struct AgentMasterApp: App {
         // window (tab bar "+", state restoration) would reparent it away from the first.
         Window("AgentMaster", id: "main") {
             MainWindow(model: delegate.model)
-                .preferredColorScheme(.dark)
         }
         .defaultSize(width: 1440, height: 900)
         .windowStyle(.hiddenTitleBar)
@@ -105,7 +104,6 @@ struct AgentMasterApp: App {
 
         Settings {
             SettingsView(model: delegate.model)
-                .preferredColorScheme(.dark)
         }
         .defaultSize(width: 950, height: 680)
     }

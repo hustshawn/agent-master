@@ -10,6 +10,12 @@ import AgentMasterUI
 @MainActor
 @Observable
 final class AppModel {
+    var appearance = AppAppearance.saved {
+        didSet {
+            if appearance != oldValue { NSApp.appearance = appearance.native }
+        }
+    }
+
     private(set) var sessions: [SessionController] = [] {
         didSet { persistOpenSessions() }
     }
@@ -54,6 +60,7 @@ final class AppModel {
     @ObservationIgnored private let notifications = AppNotifications()
 
     init() {
+        NSApp.appearance = appearance.native
         recentProjects = recents.paths
         // The login shell can take seconds; start it now so the first session does not wait.
         environmentTask = Task.detached {

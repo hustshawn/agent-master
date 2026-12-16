@@ -128,9 +128,9 @@ public struct NewSessionForm: View {
             .padding(.vertical, 16)
             .padding(.horizontal, 8)
             .frame(maxWidth: .infinity)
-            .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Palette.selection : Color.white.opacity(0.03)))
+            .background(RoundedRectangle(cornerRadius: 12).fill(selected ? Palette.selection : Palette.overlay.opacity(0.03)))
             .overlay(RoundedRectangle(cornerRadius: 12)
-                .stroke(selected ? Palette.accent : Color.white.opacity(0.08), lineWidth: selected ? 2 : 1))
+                .stroke(selected ? Palette.accent : Palette.rule, lineWidth: selected ? 2 : 1))
             .contentShape(RoundedRectangle(cornerRadius: 12))
         }
         .buttonStyle(.plain)

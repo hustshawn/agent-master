@@ -17,7 +17,8 @@ public struct TodoPanel: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Image(systemName: todo.status == .completed ? "checkmark.circle.fill" :
                               todo.status == .inProgress ? "circle.lefthalf.filled" : "circle")
-                            .foregroundStyle(Color(hex: StatusGlyph.colorHex(for: todo.status)))
+                            .foregroundStyle(todo.status == .completed ? Palette.success :
+                                             todo.status == .inProgress ? Palette.teal : Palette.muted)
                             .accessibilityLabel(todo.status == .inProgress ? "In progress" : todo.status.rawValue)
                         Text(todo.subject)
                             .foregroundStyle(todo.status == .completed ? Palette.muted : Palette.text)

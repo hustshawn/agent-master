@@ -20,8 +20,7 @@ final class NewSessionPanel {
         panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
         panel.hidesOnDeactivate = true
-        panel.appearance = NSAppearance(named: .darkAqua)
-        panel.contentViewController = NSHostingController(rootView: content.preferredColorScheme(.dark))
+        panel.contentViewController = NSHostingController(rootView: content)
         panel.setContentSize(panel.contentViewController?.view.fittingSize ?? NSSize(width: 480, height: 360))
 
         if let main = NSApp.windows.first(where: { $0.frameAutosaveName == "main" && $0.isVisible }) {

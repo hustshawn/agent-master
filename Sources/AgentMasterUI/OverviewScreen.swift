@@ -203,7 +203,7 @@ private struct CardRow: View {
         .padding(.vertical, 12)
         .padding(.horizontal, 8)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? Color.white.opacity(0.04) : .clear))
+        .background(RoundedRectangle(cornerRadius: 8).fill(hovering ? Palette.overlay.opacity(0.04) : .clear))
         .contentShape(Rectangle())
         .onHover { hovering = $0 }
         .onTapGesture(perform: onOpen)

@@ -9,22 +9,32 @@ extension Color {
 }
 
 public enum Palette {
-    public static let bg = Color(hex: Theme.bg)
-    public static let panel = Color(hex: "#24262B")
-    public static let rule = Color.white.opacity(0.09)
-    public static let text = Color(hex: "#EFF1F5")
-    public static let muted = Color(hex: "#A3ABB6")
-    public static let faint = Color(hex: Theme.faint)
-    public static let accent = Color(hex: "#82BAFF")
-    public static let selection = Color(hex: "#304766")
-    public static let teal = Color(hex: Theme.teal)
-    public static let success = Color(hex: Theme.success)
-    public static let error = Color(hex: Theme.error)
-    public static let warning = Color(hex: Theme.warning)
-    public static let diffAddBg = Color(hex: Theme.diffAddBg)
-    public static let diffAddFg = Color(hex: Theme.diffAddFg)
-    public static let diffDelBg = Color(hex: Theme.diffDelBg)
-    public static let diffDelFg = Color(hex: Theme.diffDelFg)
+    // Keep the color dynamic when AppKit draws the source text and line numbers, too.
+    private static func adaptive(_ light: String, _ dark: String) -> Color {
+        let day = NSColor(Color(hex: light)), night = NSColor(Color(hex: dark))
+        return Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? night : day
+        })
+    }
+
+    public static let bg = adaptive("#FFFFFF", Theme.bg)
+    public static let panel = adaptive("#F4F6F9", "#24262B")
+    static let overlay = adaptive("#162338", "#FFFFFF")
+    public static let rule = overlay.opacity(0.11)
+    public static let text = adaptive("#1C2533", "#EFF1F5")
+    public static let muted = adaptive("#505D70", "#A3ABB6")
+    public static let faint = adaptive("#606D80", "#9099A6")
+    public static let accent = adaptive("#145EBA", "#82BAFF")
+    public static let selection = adaptive("#DDEBFF", "#304766")
+    static let selectedSubtitle = adaptive("#345582", "#C6DAF5")
+    public static let teal = adaptive("#126F6A", Theme.teal)
+    public static let success = adaptive("#19713A", Theme.success)
+    public static let error = adaptive("#B42346", Theme.error)
+    public static let warning = adaptive("#955500", Theme.warning)
+    public static let diffAddBg = adaptive("#E1F6E8", Theme.diffAddBg)
+    public static let diffAddFg = adaptive("#155F35", Theme.diffAddFg)
+    public static let diffDelBg = adaptive("#FFE8EB", Theme.diffDelBg)
+    public static let diffDelFg = adaptive("#A02138", "#FF9292")
 }
 
 public enum MuseFont {
@@ -89,7 +99,7 @@ public struct OutlineButtonStyle: ButtonStyle {
                 .foregroundStyle(Palette.text)
                 .padding(.horizontal, 10)
                 .frame(minHeight: 30)
-                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.055)))
+                .background(RoundedRectangle(cornerRadius: 6).fill(Palette.overlay.opacity(0.055)))
         }
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.rule, lineWidth: 1))
     }
@@ -105,7 +115,7 @@ private struct HoverBackground<Content: View>: View {
         content
             .contentShape(Rectangle())
             .background(RoundedRectangle(cornerRadius: cornerRadius)
-                .fill(Color.white.opacity(pressed ? 0.14 : hovering ? 0.08 : 0)))
+                .fill(Palette.overlay.opacity(pressed ? 0.14 : hovering ? 0.08 : 0)))
             .onHover { hovering = $0 }
     }
 }

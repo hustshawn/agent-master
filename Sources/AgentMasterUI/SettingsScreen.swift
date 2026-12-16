@@ -59,7 +59,7 @@ public struct SettingsScreen<General: View, Policies: View, Shortcuts: View>: Vi
     public var body: some View {
         HStack(spacing: 0) {
             sidebar
-            Rectangle().fill(Color.white.opacity(0.06)).frame(width: 1)
+            Rectangle().fill(Palette.rule).frame(width: 1)
             VStack(spacing: 0) {
                 detail.id(revision).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 HairLine()

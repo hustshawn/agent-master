@@ -12,11 +12,18 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     public private(set) var isRunning = false
     /// ⌘V with an image-only clipboard; see `AgentTerminalView.pasteImage(for:)`.
     private var pasteMonitor: Any?
+    private var appearanceObserver: NSKeyValueObservation?
 
     public init(launch: TerminalLaunch) {
         view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 600))
         super.init()
-        TerminalPalette.apply(to: view)
+        view.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        // Detached tabs still answer the CLI's background queries while another tab is visible.
+        appearanceObserver = NSApplication.shared.observe(\.effectiveAppearance, options: [.initial, .new]) { [weak view] app, _ in
+            MainActor.assumeIsolated {
+                if let view { TerminalPalette.apply(to: view, appearance: app.effectiveAppearance) }
+            }
+        }
         view.workingDirectory = launch.currentDirectory
         view.registerForDraggedTypes([.fileURL])   // files dropped from Finder; see AgentTerminalView
         view.processDelegate = self

@@ -393,7 +393,7 @@ struct SessionRow: View {
                     }
                     if !row.subtitle.isEmpty {
                         Text(row.subtitle).font(MuseFont.rowSubtitle)
-                            .foregroundStyle(selected ? Color(hex: "#C6DAF5") : Palette.muted).lineLimit(1)
+                            .foregroundStyle(selected ? Palette.selectedSubtitle : Palette.muted).lineLimit(1)
                     }
                 }
             }
@@ -422,7 +422,7 @@ struct SessionRow: View {
         .padding(.horizontal, 8)
         .padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 7)
-            .fill(selected ? Palette.selection : hovering ? Color.white.opacity(0.055) : .clear))
+            .fill(selected ? Palette.selection : hovering ? Palette.overlay.opacity(0.055) : .clear))
         .contentShape(Rectangle())
     }
 
@@ -433,7 +433,7 @@ struct SessionRow: View {
         } else {
             switch row.status {
             case .running, .starting: Image(systemName: "circle.dotted").foregroundStyle(Palette.teal)
-            case .needsAttention: Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+            case .needsAttention: Image(systemName: "exclamationmark.circle").foregroundStyle(Palette.warning)
             case .idle: Circle().fill(Palette.muted).frame(width: 6, height: 6)
             case .ended: Image(systemName: "checkmark").foregroundStyle(Palette.success)
             }

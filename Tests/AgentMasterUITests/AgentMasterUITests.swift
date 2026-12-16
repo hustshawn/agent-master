@@ -1,8 +1,27 @@
 import XCTest
+import SwiftUI
 import AgentMasterCore
 @testable import AgentMasterUI
 
 final class AgentMasterUITests: XCTestCase {
+    func testPaletteAdaptsTextSelectionsAndDiffToAppearance() {
+        for scheme in [ColorScheme.light, .dark] {
+            var environment = EnvironmentValues()
+            environment.colorScheme = scheme
+            func luminance(_ color: Color) -> Float {
+                let c = color.resolve(in: environment)
+                return 0.2126 * c.linearRed + 0.7152 * c.linearGreen + 0.0722 * c.linearBlue
+            }
+            XCTAssertEqual(luminance(Palette.bg) > 0.9, scheme == .light)
+            for (text, background) in [(Palette.text, Palette.bg), (Palette.muted, Palette.panel),
+                                       (Palette.text, Palette.selection), (Palette.success, Palette.bg),
+                                       (Palette.diffAddFg, Palette.diffAddBg), (Palette.diffDelFg, Palette.diffDelBg)] {
+                let a = luminance(text), b = luminance(background)
+                XCTAssertGreaterThanOrEqual((max(a, b) + 0.05) / (min(a, b) + 0.05), 4.5)
+            }
+        }
+    }
+
     func testControlTabShortcutsRequireExactModifiers() {
         XCTAssertEqual(SessionTabDirection(keyCode: 48, modifiers: .control), .next)
         XCTAssertEqual(SessionTabDirection(keyCode: 48, modifiers: [.control, .shift]), .previous)

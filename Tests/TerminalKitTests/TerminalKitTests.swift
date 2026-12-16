@@ -110,11 +110,37 @@ final class TerminalKitTests: XCTestCase {
     }
 
     func testPaletteHasSixteenColorsAndMuseBackground() {
-        XCTAssertEqual(TerminalPalette.ansiColors.count, 16)
+        XCTAssertEqual(TerminalPalette.ansiColors(dark: true).count, 16)
+        XCTAssertEqual(TerminalPalette.ansiColors(dark: false).count, 16)
         let bg = NSColor(hex: Theme.bg).usingColorSpace(.sRGB)!
         XCTAssertEqual(bg.redComponent * 255, 0x1e, accuracy: 0.5)
         XCTAssertEqual(bg.greenComponent * 255, 0x1e, accuracy: 0.5)
         XCTAssertEqual(bg.blueComponent * 255, 0x22, accuracy: 0.5)
+    }
+
+    func testSwitchingAppearanceRecolorsExistingTerminalWithoutLosingSelection() {
+        let app = NSApplication.shared
+        let original = app.appearance
+        defer { app.appearance = original }
+        app.appearance = NSAppearance(named: .darkAqua)
+        let session = TerminalSession(launch: TerminalLaunch(executable: "/bin/cat", args: [],
+                                                              environment: [:], currentDirectory: "/tmp"))
+        defer { session.terminate() }
+        let view = session.view
+        view.feed(text: "hello world")
+        view.setSelectionRange(start: Position(col: 0, row: 0), end: Position(col: 5, row: 0))
+        let darkText = view.nativeForegroundColor
+        let darkSelection = view.selectedTextBackgroundColor
+        app.appearance = NSAppearance(named: .aqua)
+        XCTAssertEqual(view.nativeBackgroundColor, NSColor.white.usingColorSpace(.sRGB))
+        XCTAssertNotEqual(view.nativeForegroundColor, darkText)
+        XCTAssertNotEqual(view.selectedTextBackgroundColor, darkSelection)
+        XCTAssertEqual(view.getSelection(), "hello")
+        app.appearance = NSAppearance(named: .darkAqua)
+        XCTAssertTrue(session.isRunning)
+        XCTAssertEqual(view.nativeBackgroundColor, NSColor(hex: Theme.bg))
+        XCTAssertEqual(view.nativeForegroundColor, darkText)
+        XCTAssertEqual(view.getSelection(), "hello")
     }
 
     func testSessionRunsTheProcessWithEnvironmentAndDirectory() throws {

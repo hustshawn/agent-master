@@ -9,9 +9,7 @@ public struct TerminalHost: NSViewRepresentable {
     }
 
     public func makeNSView(context: Context) -> LocalProcessTerminalView {
-        let view = session.view
-        DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
-        return view
+        session.view
     }
 
     public func updateNSView(_ nsView: LocalProcessTerminalView, context: Context) {}

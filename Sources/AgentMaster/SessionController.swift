@@ -12,6 +12,10 @@ final class SessionController: Identifiable {
     let id: String
     let agentId: String
     let projectPath: String
+    let preferences: AgentPreferences
+    var tab: SessionTab
+    var inspectingPreview = false
+    var panelHidden = false
     /// The id this session was resumed with; kept in the journal until SessionStart reports the live one.
     let resumeHint: String?
     @ObservationIgnored var onStateChange: (() -> Void)?
@@ -23,6 +27,12 @@ final class SessionController: Identifiable {
     @ObservationIgnored var titleClaimed = false
     /// Filled in on request (Summarize Session); not kept across launches.
     var summary = SummaryState.none
+    var preview: FilePreview?
+    var directory: String {
+        guard let cwd = state.cwd, cwd.hasPrefix("/") else { return projectPath }
+        return cwd
+    }
+
     /// A turn finished while the user was not looking (ADR 0018); cleared once they look. Not kept across launches.
     var unseen = false
     /// The task Haiku last named for the overview's board, after a turn; nil until it has.
@@ -34,16 +44,45 @@ final class SessionController: Identifiable {
 
     /// `lastActivityAt` keeps a restored session's place in the sidebar.
     init(id: String, agent: any AgentKind, projectPath: String, resumeHint: String? = nil, lastActivityAt: Date? = nil,
-         launch: TerminalLaunch) {
+         launch: TerminalLaunch, tab: SessionTab = SessionTab(), preferences: AgentPreferences = AgentPreferences()) {
         self.id = id
         self.agentId = agent.id
         translator = HookTranslator(dialect: agent.hookDialect)
         self.projectPath = projectPath
         self.resumeHint = resumeHint
+        self.tab = tab
+        self.preferences = preferences
         terminal = TerminalSession(launch: launch)
+        terminal.view.onPreview = { [weak self] url, line in
+            self?.previewFile(url, line: line)
+        }
         state.lastActivityAt = lastActivityAt
         // Even after SessionEnd, so a crash during shutdown still reports its exit status.
         terminal.onExit = { [weak self] code in self?.apply([.processExited(code: code)]) }
+    }
+
+    func showsPanel(collapsed: Bool) -> Bool {
+        !panelHidden && (preview != nil || !collapsed)
+    }
+
+    func previewFile(_ url: URL, line: Int? = nil) {
+        let file = FilePreview(url: url, line: line)
+        if url.hasDirectoryPath {
+            FileActions.openFolder(url)
+        } else if file.opensInBrowser {
+            FileActions.openInBrowser(url)
+        } else {
+            preview = file
+            inspectingPreview = false
+            panelHidden = false
+        }
+    }
+
+    func closePreview() {
+        preview = nil
+        inspectingPreview = false
+        let view = terminal.view
+        view.window?.makeFirstResponder(view)
     }
 
     func receive(hook payload: JSONValue) {
@@ -57,7 +96,10 @@ final class SessionController: Identifiable {
     private func apply(_ events: [SessionEvent]) {
         let now = Date()
         for event in events { state.apply(event, at: now) }
-        if !events.isEmpty { onStateChange?() }
+        if !events.isEmpty {
+            if terminal.view.workingDirectory != directory { terminal.view.workingDirectory = directory }
+            onStateChange?()
+        }
     }
 
     var displayTitle: String {
@@ -68,15 +110,27 @@ final class SessionController: Identifiable {
         (projectPath as NSString).lastPathComponent
     }
 
-    var row: SessionRowModel {
-        // Claude sessions keep the plain subtitle; others say which agent they run.
-        var subtitle = SessionSubtitle.text(for: state)
-        if agentId != AgentRegistry.defaultAgent.id, let name = AgentRegistry.agent(id: agentId)?.displayName {
-            subtitle = "\(name) · \(subtitle)"
+    var agent: any AgentKind { AgentRegistry.agent(id: agentId) ?? AgentRegistry.defaultAgent }
+    var conversationID: String? {
+        if let id = state.agentSessionId, !id.isEmpty { return id }
+        return resumeHint
+    }
+
+    var forkIssue: String? {
+        guard agentId == "claude" || agentId == "codex" else {
+            return "Kiro does not support independent fork tabs. Use /tangent in a Kiro V3 session."
         }
-        return SessionRowModel(id: id, projectPath: projectPath, title: displayTitle,
-                               subtitle: subtitle, status: state.status, lastActivityAt: state.lastActivityAt ?? createdAt,
-                               unseen: unseen)
+        if state.status == .running || state.status == .needsAttention {
+            return "Finish the current turn before forking."
+        }
+        if agentId == "codex" && !agent.hooksEnabled(preferences: preferences) && conversationID == nil {
+            return "Enable session activity in Codex settings for new sessions to allow forking."
+        }
+        guard conversationID.flatMap(UUID.init(uuidString:)) != nil,
+              agentId != "claude" || agent.resumeId(from: state) != nil else {
+            return SessionFork.Failure.missingHistory.localizedDescription
+        }
+        return nil
     }
 
     var overviewEntry: OverviewEntry {

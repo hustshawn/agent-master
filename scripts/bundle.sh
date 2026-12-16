@@ -16,6 +16,7 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Helpers" "$APP/Contents/Resources"
 cp "$BIN/AgentMaster" "$APP/Contents/MacOS/AgentMaster"
 cp "$BIN/agentmaster-hook" "$APP/Contents/Helpers/agentmaster-hook"
 cp Assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"   # regenerate with scripts/make-icon.swift
+cp .build/checkouts/swift-cmark/COPYING "$APP/Contents/Resources/LICENSE-swift-cmark"
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

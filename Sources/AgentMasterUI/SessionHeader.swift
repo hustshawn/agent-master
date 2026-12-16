@@ -1,7 +1,7 @@
 import SwiftUI
 import AgentMasterCore
 
-/// The right-hand half of the header: `model · mode · ctx N% · $X.XX`, with ctx flagged from 80%.
+/// Compact usage details for the header tooltip and context warning.
 public enum HeaderUsage {
     public struct Part: Equatable {
         public let text: String
@@ -26,62 +26,40 @@ public enum HeaderUsage {
     }
 }
 
-/// `AgentMaster ▸ <project> ▸ <session>` on the left, usage on the right; the rule turns accent when waiting on you.
-public struct SessionHeader: View {
-    let project: String
-    let session: String
+public struct SessionUsage: View {
     let usage: Usage?
     let mode: String?
-    let needsAttention: Bool
-    let inspectorCollapsed: Bool
-    let inspectorShortcut: Hotkey?
-    let onToggleInspector: () -> Void
+    @State private var showUsage = false
 
-    public init(project: String, session: String, usage: Usage?, mode: String?, needsAttention: Bool,
-                inspectorCollapsed: Bool, inspectorShortcut: Hotkey?, onToggleInspector: @escaping () -> Void) {
-        self.project = project
-        self.session = session
+    public init(usage: Usage?, mode: String?) {
         self.usage = usage
         self.mode = mode
-        self.needsAttention = needsAttention
-        self.inspectorCollapsed = inspectorCollapsed
-        self.inspectorShortcut = inspectorShortcut
-        self.onToggleInspector = onToggleInspector
     }
 
     public var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Text("AgentMaster").foregroundStyle(Palette.muted)
-                Text("▸").foregroundStyle(Palette.faint)
-                Text(project).foregroundStyle(Palette.muted)
-                Text("▸").foregroundStyle(Palette.faint)
-                Text(session).foregroundStyle(Palette.text).lineLimit(1)
-                Spacer(minLength: 12)
-                usageText.help(HeaderUsage.tokens(usage) ?? "")
-                Button(action: onToggleInspector) {
-                    Image(systemName: "sidebar.right").font(.system(size: 15))
-                        .foregroundStyle(inspectorCollapsed ? Palette.faint : Palette.muted)
-                }
-                .buttonStyle(IconButtonStyle())
-                .help(Hotkey.help(inspectorCollapsed ? "Show inspector" : "Hide inspector", inspectorShortcut))
-                .padding(.leading, 6)
+        let percent = usage?.contextUsedPercent
+        let details = HeaderUsage.parts(usage: usage, mode: mode)
+        let warning = details.contains(where: \.warning)
+        return Button { showUsage.toggle() } label: {
+            HStack(spacing: 5) {
+                if let model = usage?.modelName { Text(model).lineLimit(1).frame(maxWidth: 150) }
+                Image(systemName: "gauge.with.dots.needle.50percent")
+                if let percent { Text("\(percent)%").monospacedDigit() }
             }
-            .font(MuseFont.small)
-            .padding(.leading, 12)
-            .padding(.trailing, 6)
-            .frame(height: 34)
-            HairLine(color: needsAttention ? Palette.accent : Palette.faint)
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(warning ? Palette.warning : Palette.muted)
         }
-        .background(Palette.bg)
-    }
-
-    private var usageText: some View {
-        HStack(spacing: 4) {
-            ForEach(Array(HeaderUsage.parts(usage: usage, mode: mode).enumerated()), id: \.offset) { index, part in
-                if index > 0 { Text("·").foregroundStyle(Palette.faint) }
-                Text(part.text).foregroundStyle(part.warning ? Palette.warning : Palette.muted)
-            }
+        .buttonStyle(IconButtonStyle())
+        .help(details.map(\.text).joined(separator: " · "))
+        .accessibilityLabel("Model, permissions and usage")
+        .popover(isPresented: $showUsage) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let model = usage?.modelName { LabeledContent("Model", value: model) }
+                if let mode { LabeledContent("Permissions", value: mode) }
+                if let percent { LabeledContent("Context", value: "\(percent)%") }
+                if let tokens = HeaderUsage.tokens(usage) { LabeledContent("Tokens", value: tokens) }
+                if let usage { LabeledContent("Cost", value: String(format: "$%.2f", usage.costUSD)) }
+            }.frame(minWidth: 216).padding(16)
         }
     }
 }

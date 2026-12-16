@@ -17,6 +17,15 @@ final class ExecutableSpecTests: XCTestCase {
         XCTAssertEqual(found, "/Users/me/.local/bin/claude")
     }
 
+    func testPreviewUsesTheShellHomeBeforeHomebrew() {
+        let codex = CodexAgent().executable
+        let env = ["HOME": "/Users/dev", "CFFIXED_USER_HOME": "/preview", "PATH": "/Users/dev/.local/bin:/opt/homebrew/bin"]
+        let found = codex.locate(environment: env) {
+            ["/Users/dev/.local/bin/codex", "/opt/homebrew/bin/codex"].contains($0)
+        }
+        XCTAssertEqual(found, "/Users/dev/.local/bin/codex")
+    }
+
     func testSkipsExcludedWrappers() {
         let found = claude.locate(environment: ["PATH": "/Applications/cmux.app/Contents/Resources/bin:/usr/bin"],
                                   home: "/Users/me", isExecutable: {

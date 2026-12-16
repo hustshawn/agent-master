@@ -10,11 +10,13 @@ extension Color {
 
 public enum Palette {
     public static let bg = Color(hex: Theme.bg)
-    public static let text = Color(hex: Theme.text)
-    public static let muted = Color(hex: Theme.muted)
+    public static let panel = Color(hex: "#24262B")
+    public static let rule = Color.white.opacity(0.09)
+    public static let text = Color(hex: "#EFF1F5")
+    public static let muted = Color(hex: "#A3ABB6")
     public static let faint = Color(hex: Theme.faint)
-    public static let accent = Color(hex: Theme.accent)
-    public static let selection = Color(hex: Theme.selection)
+    public static let accent = Color(hex: "#82BAFF")
+    public static let selection = Color(hex: "#304766")
     public static let teal = Color(hex: Theme.teal)
     public static let success = Color(hex: Theme.success)
     public static let error = Color(hex: Theme.error)
@@ -29,17 +31,16 @@ public enum MuseFont {
     public static let body = Font.system(size: 13, design: .monospaced)
     public static let small = Font.system(size: 11, design: .monospaced)
     public static let heading = Font.system(size: 11, weight: .bold, design: .monospaced)
-    public static let rowTitle = Font.system(size: 15, design: .monospaced)
-    public static let rowSubtitle = Font.system(size: 12, design: .monospaced)
+    public static let rowTitle = Font.system(size: 14, weight: .medium)
+    public static let rowSubtitle = Font.system(size: 12)
     public static let groupHeading = Font.system(size: 12, weight: .bold, design: .monospaced)
-    /// The one proportional face in the UI, so project names never read as session rows.
     public static let groupTitle = Font.system(size: 15, weight: .bold)
 }
 
 public struct HairLine: View {
     let color: Color
 
-    public init(color: Color = Palette.faint) {
+    public init(color: Color = Palette.rule) {
         self.color = color
     }
 
@@ -56,7 +57,7 @@ public struct EmptyHint: View {
     }
 
     public var body: some View {
-        Text(text).font(MuseFont.small).foregroundStyle(Palette.faint)
+        Text(text).font(.system(size: 13)).foregroundStyle(Palette.muted)
     }
 }
 
@@ -84,12 +85,13 @@ public struct OutlineButtonStyle: ButtonStyle {
     public func makeBody(configuration: Configuration) -> some View {
         HoverBackground(pressed: configuration.isPressed, cornerRadius: 6) {
             configuration.label
-                .font(MuseFont.body)
-                .foregroundStyle(Palette.accent)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(Palette.text)
                 .padding(.horizontal, 10)
-                .frame(minHeight: 26)
+                .frame(minHeight: 30)
+                .background(RoundedRectangle(cornerRadius: 6).fill(Color.white.opacity(0.055)))
         }
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.faint, lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(Palette.rule, lineWidth: 1))
     }
 }
 

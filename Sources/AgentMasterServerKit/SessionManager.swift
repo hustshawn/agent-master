@@ -93,7 +93,7 @@ public final class SessionManager: @unchecked Sendable {
     public init(_ configuration: Configuration) throws {
         paths = AppPaths(supportDirectory: configuration.dataDirectory,
                          bundleURL: configuration.executableURL.deletingLastPathComponent(),
-                         executableURL: configuration.executableURL)
+                         executableURL: configuration.executableURL, storesBrowserAttachments: true)
         journal = OpenSessionJournal(fileURL: paths.openSessionsURL)
         environment = configuration.environment ?? LaunchEnvironment.captureLoginShell() ?? ProcessInfo.processInfo.environment
         modelCatalog = configuration.modelCatalog ?? AgentRegistry.modelCatalog(environment: environment)

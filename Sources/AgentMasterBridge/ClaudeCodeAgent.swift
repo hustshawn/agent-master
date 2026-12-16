@@ -98,9 +98,11 @@ public struct ClaudeCodeAgent: AgentKind {
 
     public func hookArguments(for plan: HookPlan) throws -> [String] {
         let settings = try plan.writeSessionFile(SessionSettingsBuilder(hookExecutable: plan.hookExecutable).data())
-        // Files the user attaches from a browser are saved in the session's folder, outside the project; without
-        // this, reading each one would ask for permission first.
-        return ["--settings", settings.path, "--add-dir", plan.paths.sessionDirectory(plan.sessionId).path]
+        var args = ["--settings", settings.path]
+        if plan.paths.storesBrowserAttachments {
+            args += ["--add-dir", plan.paths.sessionDirectory(plan.sessionId).path]
+        }
+        return args
     }
 
     public func arguments(preferences: AgentPreferences, hookArguments: [String], resumeId: String?) -> [String] {

@@ -12,26 +12,27 @@ public struct AgentsPanel: View {
 
     public var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
-                    Text("main").bold().foregroundStyle(Palette.accent)
-                    if mainActive { Text("◈").foregroundStyle(Palette.teal) }
+                    Image(systemName: "terminal")
+                    Text("Main agent").fontWeight(.medium)
+                    Spacer()
+                    if mainActive { Text("Running").foregroundStyle(Palette.teal) }
                 }
                 ForEach(subagents) { agent in
                     HStack(spacing: 6) {
-                        Text("└").foregroundStyle(Palette.faint)
-                        Text(agent.finished ? "✓" : "•")
+                        Image(systemName: agent.finished ? "checkmark.circle.fill" : "circle.lefthalf.filled")
                             .foregroundStyle(agent.finished ? Palette.success : Palette.teal)
-                        Text(agent.description ?? agent.type)
-                            .foregroundStyle(agent.finished ? Palette.muted : Palette.text)
-                            .lineLimit(1)
-                            .truncationMode(.tail)
+                            .accessibilityLabel(agent.finished ? "Finished" : "Running")
+                        Text(agent.description ?? agent.type).lineLimit(1)
                         Spacer(minLength: 8)
-                        Text(DurationFormat.short(agent.elapsed(at: context.date))).foregroundStyle(Palette.faint)
+                        Text(DurationFormat.short(agent.elapsed(at: context.date)))
+                            .monospacedDigit().foregroundStyle(Palette.muted)
                     }
                 }
             }
-            .font(MuseFont.body)
+            .padding(.horizontal, 6)
+            .font(.system(size: 13))
         }
     }
 }

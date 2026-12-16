@@ -3,6 +3,28 @@ import AgentMasterCore
 @testable import AgentMasterUI
 
 final class AgentMasterUITests: XCTestCase {
+    func testControlTabShortcutsRequireExactModifiers() {
+        XCTAssertEqual(SessionTabDirection(keyCode: 48, modifiers: .control), .next)
+        XCTAssertEqual(SessionTabDirection(keyCode: 48, modifiers: [.control, .shift]), .previous)
+        XCTAssertEqual(SessionTabDirection(keyCode: 48, modifiers: [.control, .capsLock]), .next)
+        XCTAssertNil(SessionTabDirection(keyCode: 48, modifiers: []))
+        XCTAssertNil(SessionTabDirection(keyCode: 48, modifiers: .shift))
+        XCTAssertNil(SessionTabDirection(keyCode: 48, modifiers: [.control, .option]))
+        XCTAssertNil(SessionTabDirection(keyCode: 48, modifiers: [.command, .control]))
+        XCTAssertNil(SessionTabDirection(keyCode: 36, modifiers: .control))
+    }
+
+    func testTabCyclingWrapsAndPassesThroughWithoutAnotherVisibleTab() {
+        let visible = ["main", "first", "last"]
+        XCTAssertEqual(SessionTabDirection.next.destination(from: "main", visible: visible), "first")
+        XCTAssertEqual(SessionTabDirection.next.destination(from: "last", visible: visible), "main")
+        XCTAssertEqual(SessionTabDirection.previous.destination(from: "main", visible: visible), "last")
+        XCTAssertEqual(SessionTabDirection.previous.destination(from: "last", visible: visible), "first")
+        XCTAssertNil(SessionTabDirection.next.destination(from: "hidden", visible: visible))
+        XCTAssertNil(SessionTabDirection.next.destination(from: "main", visible: ["main"]))
+        XCTAssertNil(SessionTabDirection.previous.destination(from: "main", visible: []))
+    }
+
     func testSessionGlyphs() {
         XCTAssertEqual(StatusGlyph.symbol(for: SessionStatus.running), "◈")
         XCTAssertEqual(StatusGlyph.symbol(for: SessionStatus.starting), "◈")
@@ -142,6 +164,14 @@ final class AgentMasterUITests: XCTestCase {
         XCTAssertEqual(SessionSubtitle.text(for: state), "idle · Opus 5.5")
 
         state.status = .ended
+        XCTAssertEqual(SessionSubtitle.text(for: state), "ended")
+    }
+
+    func testFailedAgentLaunchShowsExitCodeInsteadOfNormalEnd() {
+        var state = SessionState()
+        state.apply(.processExited(code: 1))
+        XCTAssertEqual(SessionSubtitle.text(for: state), "failed · exit 1")
+        state.apply(.processExited(code: 0))
         XCTAssertEqual(SessionSubtitle.text(for: state), "ended")
     }
 

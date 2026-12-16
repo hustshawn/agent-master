@@ -212,13 +212,26 @@ final class ClaudeCodeAgentTests: XCTestCase {
             paths: paths, resumeId: "abc"))
         let settings = install.root.appendingPathComponent("Support/sessions/S1/settings.json").path
         XCTAssertEqual(launch.executable, claude)
-        let sessionFolder = install.root.appendingPathComponent("Support/sessions/S1").path
-        XCTAssertEqual(launch.args, ["--settings", settings, "--add-dir", sessionFolder, "--model", "opus", "--resume", "abc"],
-                       "the session's folder, where attachments are saved, is readable without asking")
+        XCTAssertEqual(launch.args, ["--settings", settings, "--model", "opus", "--resume", "abc"],
+                       "the Mac app's hook directory is not a project workspace")
         XCTAssertTrue(FileManager.default.fileExists(atPath: settings))
         XCTAssertEqual(launch.environment["AGENTMASTER_SESSION_ID"], "S1")
         XCTAssertEqual(launch.environment["AGENTMASTER_SOCKET"], paths.socketPath)
         XCTAssertNil(launch.environment["CMUX_SOCKET_PATH"])
+    }
+
+    func testBrowserUploadsRemainAvailableToClaudeUntilClose() throws {
+        let installPaths = try install.paths()
+        let paths = AppPaths(supportDirectory: installPaths.supportDirectory, bundleURL: installPaths.bundleURL,
+                             executableURL: installPaths.executableURL, storesBrowserAttachments: true)
+        let plan = HookPlan(hookExecutable: try XCTUnwrap(paths.hookExecutable()), sessionId: "web", paths: paths,
+                            projectPath: "/project")
+        let args = try ClaudeCodeAgent().hookArguments(for: plan)
+        XCTAssertEqual(Array(args.suffix(2)), ["--add-dir", paths.sessionDirectory("web").path])
+        let upload = paths.sessionDirectory("web").appendingPathComponent("upload.txt")
+        try Data().write(to: upload)
+        paths.removeSessionDirectory(sessionId: "web")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: upload.path))
     }
 
     func testLaunchNeedsTheHookHelper() throws {

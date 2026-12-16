@@ -6,7 +6,9 @@ enum AppHotkeys {
     static let newSession = HotkeyAction(id: "newSession", title: "New Session", defaultHotkey: Hotkey("n"))
     static let newSessionInFolder = HotkeyAction(id: "newSessionInFolder", title: "New Session in Folder…",
                                                  defaultHotkey: Hotkey("n", shift: true))
-    static let toggleInspector = HotkeyAction(id: "toggleInspector", title: "Show/Hide Inspector",
+    static let toggleSidebar = HotkeyAction(id: "toggleSidebar", title: "Show/Hide Sidebar",
+                                             defaultHotkey: Hotkey("b", control: true))
+    static let toggleInspector = HotkeyAction(id: "toggleInspector", title: "Show/Hide Right Panel",
                                               defaultHotkey: Hotkey("0", option: true))
     static let summarize = HotkeyAction(id: "summarize", title: "Summarize Session", defaultHotkey: Hotkey("s", option: true))
     static let closeSession = HotkeyAction(id: "closeSession", title: "Close Session", defaultHotkey: Hotkey("w"))
@@ -23,6 +25,6 @@ enum AppHotkeys {
 
     static var all: [HotkeyAction] {
         [newSession, newSessionInFolder] + AgentRegistry.all.map(newAgentSession)
-            + [showOverview, summarize, toggleInspector, closeSession]
+            + [showOverview, summarize, toggleSidebar, toggleInspector, closeSession]
     }
 }

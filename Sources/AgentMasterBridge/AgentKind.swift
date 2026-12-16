@@ -105,9 +105,16 @@ extension AgentKind {
             hookArgs = try hookArguments(for: plan)
             hookEnv = hookEnvironment(for: plan)
         }
+        var args = arguments(preferences: request.preferences, hookArguments: hookArgs, resumeId: request.resumeId)
+        if let seed = request.forkSeed, let child = request.resumeId, id == "claude" {
+            let source = try SessionFork.snapshot(paths: request.paths, child: child, seed: seed)
+            guard FileManager.default.isReadableFile(atPath: source.path) else { throw SessionFork.Failure.missingHistory }
+            args = arguments(preferences: request.preferences, hookArguments: hookArgs, resumeId: source.path)
+            args += ["--fork-session", "--session-id", child]
+        }
         return AgentLaunch(
             executable: binary,
-            args: arguments(preferences: request.preferences, hookArguments: hookArgs, resumeId: request.resumeId),
+            args: args,
             environment: LaunchEnvironment.sessionEnvironment(base: request.environment, sessionId: request.sessionId,
                                                              socketPath: request.paths.socketPath)
                 .merging(hookEnv) { _, hook in hook })
@@ -220,16 +227,18 @@ public struct AgentLaunchRequest {
     public let environment: [String: String]
     public let paths: AppPaths
     public let resumeId: String?
+    public let forkSeed: UUID?
     /// The folder the session runs in.
     public let projectPath: String?
 
     public init(sessionId: String, preferences: AgentPreferences, environment: [String: String],
-                paths: AppPaths, resumeId: String? = nil, projectPath: String? = nil) {
+                paths: AppPaths, resumeId: String? = nil, projectPath: String? = nil, forkSeed: UUID? = nil) {
         self.sessionId = sessionId
         self.preferences = preferences
         self.environment = environment
         self.paths = paths
         self.resumeId = resumeId
+        self.forkSeed = forkSeed
         self.projectPath = projectPath
     }
 }

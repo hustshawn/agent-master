@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import Carbon.HIToolbox
 import AgentMasterCore
 
 public struct SessionRowModel: Identifiable, Equatable {
@@ -8,17 +9,21 @@ public struct SessionRowModel: Identifiable, Equatable {
     public let title: String
     public let subtitle: String
     public let status: SessionStatus
+    public let glyph: AgentGlyphStyle?
+    public let failed: Bool
     public let lastActivityAt: Date
     /// A turn finished while the user was not looking (ADR 0018).
     public let unseen: Bool
 
     public init(id: String, projectPath: String, title: String, subtitle: String = "", status: SessionStatus,
-                lastActivityAt: Date, unseen: Bool = false) {
+                lastActivityAt: Date, unseen: Bool = false, failed: Bool = false, glyph: AgentGlyphStyle? = nil) {
         self.id = id
         self.projectPath = projectPath
         self.title = title
         self.subtitle = subtitle
         self.status = status
+        self.glyph = glyph
+        self.failed = failed
         self.lastActivityAt = lastActivityAt
         self.unseen = unseen
     }
@@ -32,7 +37,9 @@ public enum SessionSubtitle {
         case .running: return joined("running", state.runningTools.last?.name)
         case .needsAttention: return joined("needs you", state.attentionMessage)
         case .idle: return joined("idle", state.usage?.modelName)
-        case .ended: return "ended"
+        case .ended:
+            if let code = state.exitCode, code != 0 { return "failed · exit \(code)" }
+            return state.exitCode == nil && state.endReason == "process_exit" ? "exited unexpectedly" : "ended"
         }
     }
 
@@ -127,10 +134,30 @@ public enum SessionShortcuts {
     }
 }
 
+public enum SessionTabDirection: Equatable {
+    case next, previous
+
+    public init?(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) {
+        // Shift-Tab produces a backtab character, but the hardware key stays the same.
+        guard keyCode == kVK_Tab else { return nil }
+        switch modifiers.intersection([.control, .shift, .command, .option, .function]) {
+        case .control: self = .next
+        case [.control, .shift]: self = .previous
+        default: return nil
+        }
+    }
+
+    public func destination(from current: String, visible: [String]) -> String? {
+        guard visible.count > 1, let index = visible.firstIndex(of: current) else { return nil }
+        let offset = self == .next ? 1 : visible.count - 1
+        return visible[(index + offset) % visible.count]
+    }
+}
+
 public struct SessionSidebar: View {
     let rows: [SessionRowModel]
     @Binding var selection: String?
-    /// A ＋ was clicked: the project's path, or nil for the bottom one.
+    /// The project button supplies its directory. The bottom button opens the project chooser.
     let onNewSession: (String?) -> Void
     let onClose: (String) -> Void
     let onRename: (String, String) -> Void
@@ -140,6 +167,7 @@ public struct SessionSidebar: View {
     /// The Overview row at the top (ADR 0018); nil while it is turned off in Settings.
     let overview: SidebarOverview?
     let onShowOverview: () -> Void
+    let onCycleTab: (SessionTabDirection) -> Bool
     /// Project paths whose rows are hidden; kept for this run only.
     @State private var collapsed: Set<String> = []
     @State private var rename = RenameState()
@@ -155,7 +183,8 @@ public struct SessionSidebar: View {
                 onClose: @escaping (String) -> Void, onRename: @escaping (String, String) -> Void,
                 onSummarize: @escaping (String) -> Void = { _ in },
                 switchModifiers: Hotkey = HotkeyMap.defaultSwitchModifiers,
-                overview: SidebarOverview? = nil, onShowOverview: @escaping () -> Void = {}) {
+                overview: SidebarOverview? = nil, onShowOverview: @escaping () -> Void = {},
+                onCycleTab: @escaping (SessionTabDirection) -> Bool = { _ in false }) {
         self.rows = rows
         self._selection = selection
         self.onNewSession = onNewSession
@@ -165,6 +194,7 @@ public struct SessionSidebar: View {
         self.switchModifiers = switchModifiers
         self.overview = overview
         self.onShowOverview = onShowOverview
+        self.onCycleTab = onCycleTab
     }
 
     public var body: some View {
@@ -182,23 +212,23 @@ public struct SessionSidebar: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 ForEach(group.rows) { row in sessionRow(row) }
                             }
-                            .padding(.leading, 18)
+                            .padding(.leading, 8)
                             .padding(.top, 4)
                         }
                     }
                 }
                 .padding(.horizontal, 10)
-                .padding(.top, 28)   // clears the traffic lights in the hidden title bar
+                .padding(.top, 10)
             }
-            HairLine()
             Button { onNewSession(nil) } label: {
-                Label("New session", systemImage: "plus").font(.system(size: 14)).foregroundStyle(Palette.accent)
+                Label("New Session", systemImage: "square.and.pencil").font(.system(size: 14)).foregroundStyle(Palette.text)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(IconButtonStyle(size: 32))
-            .padding(6)
+            .buttonStyle(OutlineButtonStyle())
+            .help("Choose an agent, project and model")
+            .padding(12)
         }
-        .background(Palette.bg)
+        .background(Palette.panel)
         .onChange(of: SessionGrouping.group(rows).filter { !collapsed.contains($0.id) }.flatMap { $0.rows.map(\.id) },
                   initial: true) { _, ids in visibleIds = ids }
         .onChange(of: switchModifiers, initial: true) { _, modifiers in currentSwitchModifiers = modifiers }
@@ -223,6 +253,10 @@ public struct SessionSidebar: View {
                 return event
             }
             setShortcutHints(false)
+            if let direction = SessionTabDirection(keyCode: event.keyCode, modifiers: event.modifierFlags),
+               rename.editingId == nil, event.window?.attachedSheet == nil, onCycleTab(direction) {
+                return nil
+            }
             if held, let digit = Int(event.characters(byApplyingModifiers: []) ?? ""),
                let id = SessionShortcuts.id(for: digit, in: visibleIds) {
                 selection = id
@@ -254,7 +288,8 @@ public struct SessionSidebar: View {
                 if collapsed.contains(group.id) { collapsed.remove(group.id) } else { collapsed.insert(group.id) }
             } label: {
                 HStack(spacing: 6) {
-                    Text(collapsed.contains(group.id) ? "▸" : "▾").font(MuseFont.small).foregroundStyle(Palette.faint)
+                    Image(systemName: collapsed.contains(group.id) ? "chevron.right" : "chevron.down")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(Palette.muted)
                         .frame(width: 10)
                     Image(systemName: "folder").font(.system(size: 14)).foregroundStyle(Palette.muted)
                     Text(group.name).font(MuseFont.groupTitle).foregroundStyle(Palette.text).lineLimit(1)
@@ -267,9 +302,10 @@ public struct SessionSidebar: View {
             .buttonStyle(.plain)
             .help(group.id)
             Button { onNewSession(group.id) } label: {
-                Image(systemName: "plus").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.muted)
+                Image(systemName: "square.and.pencil").font(.system(size: 14, weight: .medium)).foregroundStyle(Palette.muted)
             }
             .buttonStyle(IconButtonStyle())
+            .accessibilityLabel("New session in \(group.name)")
             .help("New session in \(group.name)")
         }
         .padding(.horizontal, 4)
@@ -340,8 +376,8 @@ struct SessionRow: View {
         // The trailing button is centred, not on the title's baseline: there it stuck out above the title,
         // so a hovered row grew taller and the rows below jumped as the pointer moved.
         HStack(spacing: 8) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(StatusGlyph.symbol(for: row.status)).foregroundStyle(Color(hex: StatusGlyph.colorHex(for: row.status)))
+            HStack(spacing: 11) {
+                if let glyph = row.glyph { AgentGlyph(style: glyph, size: 18) }
                 VStack(alignment: .leading, spacing: 2) {
                     if editing {
                         TextField("", text: $draft)
@@ -353,10 +389,11 @@ struct SessionRow: View {
                             .onAppear { fieldFocused = true }
                             .onChange(of: fieldFocused) { _, focused in if !focused { onCommit() } }
                     } else {
-                        Text(row.title).foregroundStyle(selected ? Palette.text : Palette.muted).lineLimit(1)
+                        Text(row.title).foregroundStyle(Palette.text).lineLimit(1)
                     }
                     if !row.subtitle.isEmpty {
-                        Text(row.subtitle).font(MuseFont.rowSubtitle).foregroundStyle(Palette.faint).lineLimit(1)
+                        Text(row.subtitle).font(MuseFont.rowSubtitle)
+                            .foregroundStyle(selected ? Color(hex: "#C6DAF5") : Palette.muted).lineLimit(1)
                     }
                 }
             }
@@ -374,15 +411,33 @@ struct SessionRow: View {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
                 }
                 .buttonStyle(IconButtonStyle())
+                .accessibilityLabel("Close session")
                 .help("Close session")
+            } else {
+                statusIcon.frame(width: 18)
             }
         }
         .onHover { hovering = $0 }
         .font(MuseFont.rowTitle)
         .padding(.horizontal, 8)
-        .padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 6).fill(selected ? Palette.selection : .clear))
+        .padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 7)
+            .fill(selected ? Palette.selection : hovering ? Color.white.opacity(0.055) : .clear))
         .contentShape(Rectangle())
+    }
+
+    @ViewBuilder private var statusIcon: some View {
+        if row.failed {
+            Image(systemName: "exclamationmark.circle.fill").foregroundStyle(Palette.error)
+                .accessibilityLabel("Session failed")
+        } else {
+            switch row.status {
+            case .running, .starting: Image(systemName: "circle.dotted").foregroundStyle(Palette.teal)
+            case .needsAttention: Image(systemName: "exclamationmark.circle").foregroundStyle(.orange)
+            case .idle: Circle().fill(Palette.muted).frame(width: 6, height: 6)
+            case .ended: Image(systemName: "checkmark").foregroundStyle(Palette.success)
+            }
+        }
     }
 }
 

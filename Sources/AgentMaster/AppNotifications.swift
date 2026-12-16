@@ -30,7 +30,9 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
 
     func remove(id: String) {
         guard enabled else { return }
-        UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [id])
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: [id])
+        center.removeDeliveredNotifications(withIdentifiers: [id])
     }
 
     /// The app decides whether to post at all (not for the session in front of the user), so show it.

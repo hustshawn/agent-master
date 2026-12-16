@@ -50,9 +50,14 @@ let package = Package(
 #if os(macOS)
 package.products.insert(.executable(name: "AgentMaster", targets: ["AgentMaster"]), at: 0)
 package.dependencies.insert(.package(url: "https://github.com/migueldeicaza/SwiftTerm", exact: "1.99.6"), at: 0)
+package.dependencies.append(.package(url: "https://github.com/swiftlang/swift-cmark.git", exact: "0.9.0"))
 package.targets += [
     .target(name: "TerminalKit", dependencies: ["AgentMasterCore", .product(name: "SwiftTerm", package: "SwiftTerm")]),
-    .target(name: "AgentMasterUI", dependencies: ["AgentMasterCore"]),
+    .target(name: "AgentMasterUI", dependencies: [
+        "AgentMasterCore",
+        .product(name: "cmark-gfm", package: "swift-cmark"),
+        .product(name: "cmark-gfm-extensions", package: "swift-cmark"),
+    ]),
     .executableTarget(name: "AgentMaster",
                       dependencies: ["AgentMasterCore", "AgentMasterWire", "AgentMasterBridge", "TerminalKit", "AgentMasterUI"]),
     .testTarget(name: "TerminalKitTests", dependencies: ["TerminalKit"]),

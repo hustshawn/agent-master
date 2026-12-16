@@ -3,37 +3,68 @@ import AgentMasterCore
 
 public struct ChangesPanel: View {
     let changes: [FileChange]
+    /// Where relative paths are taken from: the session's working directory.
+    let directory: String?
+    let onPreview: (URL) -> Void
     @State private var expanded: Set<String> = []
 
-    public init(changes: [FileChange]) {
+    public init(changes: [FileChange], directory: String? = nil, onPreview: @escaping (URL) -> Void) {
+        self.onPreview = onPreview
         self.changes = changes
+        self.directory = directory
     }
 
     public var body: some View {
         if changes.isEmpty {
             EmptyHint("No changes yet")
         } else {
-            VStack(alignment: .leading, spacing: 4) {
+            LazyVStack(alignment: .leading, spacing: 6) {
                 ForEach(changes) { change in
-                    Button {
-                        if expanded.contains(change.id) { expanded.remove(change.id) } else { expanded.insert(change.id) }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text((change.path as NSString).lastPathComponent).foregroundStyle(Palette.text).lineLimit(1)
-                            Spacer(minLength: 8)
-                            Text("+\(change.added)").foregroundStyle(Palette.success)
-                            Text("−\(change.removed)").foregroundStyle(Palette.error)
-                            Text(expanded.contains(change.id) ? "⌄" : "›").foregroundStyle(Palette.faint)
+                    let url = FileActions.url(for: change.path, relativeTo: directory)
+                    let showingDiff = expanded.contains(change.id)
+                    HStack(spacing: 2) {
+                        Button {
+                            if let url { onPreview(url) } else { toggleDiff(change) }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: url == nil ? "doc.badge.clock" : "doc.text")
+                                    .foregroundStyle(Palette.muted)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text((change.path as NSString).lastPathComponent).fontWeight(.medium)
+                                    let path = url.map { FileActions.displayPath($0, relativeTo: directory) } ?? change.path
+                                    let parent = (path as NSString).deletingLastPathComponent
+                                    if !parent.isEmpty {
+                                        Text(parent).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                                    }
+                                }
+                                .lineLimit(1).truncationMode(.middle)
+                                Spacer(minLength: 0)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .font(MuseFont.body)
-                        .contentShape(Rectangle())
+                        .help(url == nil ? "Show changes" : "Preview \(change.path)")
+                        Button { toggleDiff(change) } label: {
+                            HStack(spacing: 4) {
+                                Text("+\(change.added)").foregroundStyle(Palette.success)
+                                Text("−\(change.removed)").foregroundStyle(Palette.error)
+                                Image(systemName: showingDiff ? "chevron.down" : "chevron.right")
+                                    .font(.system(size: 10)).foregroundStyle(Palette.muted)
+                            }
+                            .font(.system(size: 12).monospacedDigit()).fixedSize()
+                        }
+                        .help(showingDiff ? "Hide changes" : "Show changes")
+                        .accessibilityLabel("Changes in \((change.path as NSString).lastPathComponent)")
+                        .accessibilityValue(showingDiff ? "Expanded" : "Collapsed")
                     }
-                    .buttonStyle(.plain)
-                    .help(change.path)
-                    if expanded.contains(change.id) { DiffView(change: change) }
+                    .buttonStyle(IconButtonStyle(size: 32))
+                    .contextMenu { if let url { FileMenuItems(url: url) } }
+                    if showingDiff { DiffView(change: change) }
                 }
             }
         }
+    }
+
+    private func toggleDiff(_ change: FileChange) {
+        if !expanded.insert(change.id).inserted { expanded.remove(change.id) }
     }
 }
 
@@ -46,8 +77,8 @@ public struct DiffView: View {
     }
 
     public var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
+        ScrollView(.horizontal) {
+            LazyVStack(alignment: .leading, spacing: 0) {
                 ForEach(Array(change.hunks.enumerated()), id: \.offset) { _, hunk in
                     // Codex patches carry no line numbers.
                     Text(hunk.oldStart == 0 && hunk.newStart == 0 ? "@@"
@@ -62,7 +93,7 @@ public struct DiffView: View {
             .font(MuseFont.small)
         }
         .padding(6)
-        .background(RoundedRectangle(cornerRadius: 6).stroke(Palette.faint, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 6).stroke(Palette.rule, lineWidth: 1))
     }
 }
 

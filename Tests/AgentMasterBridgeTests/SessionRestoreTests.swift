@@ -89,6 +89,18 @@ final class SessionRestoreTests: XCTestCase {
 
     // MARK: make(records:)
 
+    func testRestoreSkipsTabsClosedWithTheOldHideButton() {
+        let taskID = UUID()
+        func tab(_ id: String, hidden: Bool) -> OpenSessionRecord {
+            OpenSessionRecord(agentId: "claude", projectPath: "/project", createdAt: .now, resumeId: id,
+                              selected: false, tab: SessionTab(taskID: taskID, hidden: hidden, current: false))
+        }
+        let plan = RestorePlan.make(records: [tab("main", hidden: false), tab("closed", hidden: true),
+                                              tab("background", hidden: false), record(resumeId: "legacy")],
+                                    agents: agents, directoryExists: { _ in true })
+        XCTAssertEqual(Set(plan.map(\.resumeId)), ["main", "background", "legacy"])
+    }
+
     func testPlanSkipsMissingDirectoriesAndNonResumableAgentsAndSortsOldestFirst() {
         let plan = RestorePlan.make(records: [
             record(path: "/b", minute: 2, resumeId: "b"),

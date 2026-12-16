@@ -8,11 +8,14 @@ public enum LaunchEnvironment {
         "CLAUDE_CODE_EXECPATH", "CLAUDE_CODE_MESSAGING_SOCKET", "CLAUDE_CODE_MESSAGING_TOKEN",
         "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_PID", "CLAUDE_JOB_DIR", "CLAUDE_EFFORT",
         "TERM_PROGRAM", "TERM_PROGRAM_VERSION",
+        "CFFIXED_USER_HOME", "CODEX_CI", "CODEX_SESSION_ID", "CODEX_THREAD_ID", "CODEX_TOOL_CALL_ID",
     ]
     static let strippedPrefixes = ["CMUX_", "AGENTMASTER_"]
 
     public static func sessionEnvironment(base: [String: String], sessionId: String, socketPath: String) -> [String: String] {
         var env = childEnvironment(base: base)
+        // Codex sets NO_COLOR for tool output. A new interactive PTY is independent of that tool.
+        if base["CODEX_CI"] == "1" { env.removeValue(forKey: "NO_COLOR") }
         env["TERM"] = "xterm-256color"
         env["COLORTERM"] = "truecolor"
         if env["LANG"] == nil { env["LANG"] = "en_US.UTF-8" }

@@ -17,9 +17,11 @@ public struct ExecutableSpec: Equatable, Sendable {
 
     public func locate(
         environment: [String: String],
-        home: String = NSHomeDirectory(),
+        home: String? = nil,
         isExecutable: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }
     ) -> String? {
+        // A GUI app can have a different Foundation home from the login shell running the CLI.
+        let home = home ?? environment["HOME"].flatMap { $0.hasPrefix("/") ? $0 : nil } ?? NSHomeDirectory()
         var candidates: [String] = []
         if let override = environment[overrideVariable], !override.isEmpty { candidates.append(override) }
         candidates += ["\(home)/.local/bin/\(name)", "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]

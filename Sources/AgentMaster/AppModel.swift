@@ -25,6 +25,7 @@ final class AppModel {
         didSet { markSeen() }
     }
     var errorMessage: String?
+    var forking = false
     private(set) var recentProjects: [String] = []
 
     @ObservationIgnored private let paths = AppPaths.standard
@@ -104,8 +105,103 @@ final class AppModel {
         sessions.first { $0.id == selectedId }
     }
 
+    var taskRoots: [SessionController] {
+        var seen = Set<UUID>()
+        return sessions.filter { seen.insert($0.tab.taskID).inserted }
+    }
+
+    func siblings(of session: SessionController) -> [SessionController] {
+        sessions.filter { $0.tab.taskID == session.tab.taskID }
+    }
+
+    var taskRows: [SessionRowModel] {
+        let tasks = Dictionary(grouping: sessions, by: \.tab.taskID)
+        return taskRoots.map { root in
+            let members = tasks[root.tab.taskID] ?? [root]
+            let current = members.first(where: { $0.tab.current }) ?? root
+            let status = members.contains(where: { $0.state.status == .needsAttention }) ? SessionStatus.needsAttention :
+                members.contains(where: { $0.state.status == .running }) ? .running : current.state.status
+            let failed = status == .ended &&
+                (current.state.exitCode.map { $0 != 0 } ?? (current.state.endReason == "process_exit"))
+            let detail = members.count > 1 ? "\(members.count) tabs" :
+                SessionSubtitle.text(for: root.state)
+            return SessionRowModel(id: root.id, projectPath: root.projectPath, title: root.displayTitle,
+                                   subtitle: "\(root.agent.displayName) · \(detail)", status: status,
+                                   lastActivityAt: members.map { $0.state.lastActivityAt ?? $0.createdAt }.max() ?? root.createdAt,
+                                   unseen: members.contains(where: \.unseen), failed: failed, glyph: root.agent.glyph)
+        }
+    }
+
+    func selectTask(_ id: String?) {
+        guard let root = sessions.first(where: { $0.id == id }) else { return }
+        let remember = UserDefaults.standard.object(forKey: GeneralSettings.rememberBranchKey) as? Bool ?? true
+        let current = siblings(of: root).first { $0.tab.current }
+        select(remember ? current?.id ?? root.id : root.id)
+    }
+
+    func cycleTab(_ direction: SessionTabDirection) -> Bool {
+        guard !overviewShowing, let selected else { return false }
+        let visible = siblings(of: selected).map(\.id)
+        guard let id = direction.destination(from: selected.id, visible: visible) else { return false }
+        select(id)
+        return true
+    }
+
+    private func sessionChanged(_ session: SessionController) {
+        // The CLI reports SessionStart before a Claude fork necessarily exists on disk.
+        if let seed = session.tab.seed, let child = session.resumeHint,
+           session.state.firstPrompt != nil, session.agent.resumeId(from: session.state) == child,
+           let path = session.state.transcriptPath, (path as NSString).lastPathComponent == child + ".jsonl" {
+            session.tab.seed = nil
+            persistOpenSessions()
+            if journal.load().contains(where: { $0.resumeId == child && $0.tab?.seed == nil }) {
+                SessionFork.discardSnapshot(paths: paths, child: child, seed: seed)
+            }
+        } else {
+            persistOpenSessions()
+        }
+    }
+
+    func newSessionHere(_ session: SessionController) async {
+        guard sessions.contains(where: { $0 === session }) else { return }
+        await startSession(in: session.directory, agent: session.agent,
+                           tab: SessionTab(taskID: session.tab.taskID, startedBlank: true))
+    }
+
+    func fork(_ session: SessionController, name: String) async {
+        guard !forking, sessions.contains(where: { $0 === session }) else { return }
+        if let issue = session.forkIssue { errorMessage = issue; return }
+        guard let source = session.conversationID else { return }
+        forking = true
+        defer { forking = false }
+        let agent = session.agent, paths = self.paths, directory = session.directory
+        let base = await environment(), transcript = session.state.transcriptPath
+        do {
+            let result = try await Task.detached(priority: .userInitiated) {
+                try SessionFork.prepare(agentID: agent.id, sourceID: source, transcript: transcript,
+                                        directory: directory, paths: paths, environment: base)
+            }.value
+            let tab = SessionTab(taskID: session.tab.taskID, seed: result.seed)
+            if await startSession(in: directory, agent: agent, resumeId: result.id, title: name,
+                                  tab: tab, inherited: session.preferences) == nil {
+                if let seed = result.seed { SessionFork.discardSnapshot(paths: paths, child: result.id, seed: seed) }
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
     /// The user picked a session (sidebar, ⌘1…9, a notification, an overview row): show its terminal.
     func select(_ id: String?) {
+        if let id {
+            // A notification or an Overview click can arrive after its session has closed.
+            guard let session = sessions.first(where: { $0.id == id }) else { return }
+            if selected?.tab.taskID != session.tab.taskID,
+               UserDefaults.standard.object(forKey: GeneralSettings.keepPanelKey) as? Bool == false {
+                session.panelHidden = true
+            }
+            for member in siblings(of: session) { member.tab.current = member === session }
+        }
         selectedId = id
         showingOverview = false
     }
@@ -132,7 +228,7 @@ final class AppModel {
     /// the folder picker only when nothing is open.
     func newSessionInCurrentProject(agent: (any AgentKind)? = nil) {
         let agent = agent ?? AgentRegistry.agentForNewSession(selectedAgentId: selected?.agentId)
-        guard let project = selected?.projectPath else { return chooseProjectAndStart(agent: agent) }
+        guard let project = selected?.directory else { return chooseProjectAndStart(agent: agent) }
         start(in: project, agent: agent)
     }
 
@@ -183,7 +279,7 @@ final class AppModel {
     /// Every ＋: the floating new-session panel, for `project` or (nil) any recent project.
     func showNewSession(project: String?) {
         newSessionPanel.show(NewSessionForm(
-            agents: newSessionAgents(), initialProject: project, projects: recentProjects,
+            agents: newSessionAgents(), initialProject: project, projects: recentProjects, initialAgent: selected?.agentId,
             chooseFolder: { [weak self] in self?.chooseFolder() },
             onStart: { [weak self] request in
                 self?.newSessionPanel.close()
@@ -194,32 +290,37 @@ final class AppModel {
 
     func start(_ request: NewSessionRequest) {
         let agent = AgentRegistry.agent(id: request.agentId) ?? AgentRegistry.defaultAgent
-        Task { await startSession(in: request.projectPath, agent: agent, model: request.model) }
+        Task { await startSession(in: request.projectPath, agent: agent, title: request.title, model: request.model) }
     }
 
     /// `model` overrides the agent's default model for this launch only.
     @discardableResult
     func startSession(in projectPath: String, agent: any AgentKind = AgentRegistry.defaultAgent,
                       resumeId: String? = nil, title: String? = nil, model: String? = nil,
-                      lastActivityAt: Date? = nil) async -> String? {
+                      lastActivityAt: Date? = nil, tab: SessionTab = SessionTab(),
+                      inherited: AgentPreferences? = nil) async -> String? {
         do {
             let base = await environment()
             let id = UUID().uuidString
             // Before the agent starts, so its first hook already finds which agent it is.
-            sessionAgents[id] = agent
-            var preferences = preferenceStore.preferences(for: agent.id)
+            var preferences = inherited ?? preferenceStore.preferences(for: agent.id)
             if let model { preferences.values[AgentOption.modelId] = model }
             let launch = try agent.launch(AgentLaunchRequest(
                 sessionId: id, preferences: preferences,
-                environment: base, paths: paths, resumeId: resumeId, projectPath: projectPath))
+                environment: base, paths: paths, resumeId: resumeId, projectPath: projectPath, forkSeed: tab.seed))
+            sessionAgents[id] = agent
             let session = SessionController(
                 id: id, agent: agent, projectPath: projectPath, resumeHint: resumeId, lastActivityAt: lastActivityAt,
                 launch: TerminalLaunch(executable: launch.executable, args: launch.args,
-                                       environment: launch.environment, currentDirectory: projectPath))
+                                       environment: launch.environment, currentDirectory: projectPath),
+                tab: tab, preferences: preferences)
             session.customName = title
-            session.onStateChange = { [weak self] in self?.persistOpenSessions() }
+            session.onStateChange = { [weak self, weak session] in
+                guard let self, let session else { return }
+                self.sessionChanged(session)
+            }
             sessions.append(session)
-            select(id)
+            if !restoring || resumeId == nil { select(id) }
             recents.record(projectPath)
             recentProjects = recents.paths
             return id
@@ -241,6 +342,8 @@ final class AppModel {
     func summarize(_ id: String) {
         guard let session = sessions.first(where: { $0.id == id }), session.summary != .running else { return }
         select(id)
+        session.panelHidden = false
+        session.inspectingPreview = session.preview != nil
         UserDefaults.standard.set(false, forKey: InspectorSettings.collapsedKey)
         guard let agent = AgentRegistry.agent(id: session.agentId), let path = session.state.transcriptPath else {
             session.summary = .failed("There is no transcript yet. Send the agent a prompt first.")
@@ -260,31 +363,63 @@ final class AppModel {
         }
     }
 
+    func toggleInspector(collapsed: Bool) {
+        guard !overviewShowing, let session = selected else { return }
+        if session.preview != nil {
+            session.panelHidden.toggle()
+            if session.panelHidden { session.terminal.view.window?.makeFirstResponder(session.terminal.view) }
+            return
+        }
+        let visible = !session.panelHidden && !collapsed
+        session.panelHidden = false
+        UserDefaults.standard.set(visible, forKey: InspectorSettings.collapsedKey)
+    }
+
     /// ⌘W. Returns false when there is no session, so the window closes as usual.
     func closeSelected() -> Bool {
         guard let selectedId else { return false }
+        if !overviewShowing, let session = selected, session.preview != nil, !session.panelHidden {
+            session.closePreview()
+            return true
+        }
         close(selectedId)
         return true
     }
 
     func close(_ id: String) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
-        if session.state.status.needsCloseConfirmation {
+        let family = siblings(of: session)
+        let closingMain = family.first === session && family.count > 1
+        if session.state.status.needsCloseConfirmation || closingMain {
             let alert = NSAlert()
             alert.alertStyle = .warning
-            alert.messageText = "Close “\(session.row.title)”?"
+            alert.messageText = "Close “\(session.displayTitle)”?"
             let agentName = AgentRegistry.agent(id: session.agentId)?.displayName ?? "The agent"
-            alert.informativeText = "\(agentName) is still working in \(session.projectName). The transcript is kept, so the conversation can be resumed later."
+            let running = session.state.status.needsCloseConfirmation ? "\(agentName) is still working. " : ""
+            alert.informativeText = running + (closingMain
+                ? "The other tabs will stay open. The next session will become the main tab."
+                : "Closing ends the process. The saved transcript will stay on disk.")
             alert.addButton(withTitle: "Close")
             alert.addButton(withTitle: "Cancel")
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        let next = SessionGrouping.selectionAfterClosing(id, in: sessions.map(\.row))
+        let remaining = family.filter { $0 !== session }
+        let next = remaining.first?.id ?? SessionGrouping.selectionAfterClosing(id, in: taskRows)
         sessions.removeAll { $0.id == id }
-        if selectedId == id { selectedId = next }
+        if selectedId == id {
+            let showing = showingOverview
+            select(next)
+            showingOverview = showing
+        }
+        if let seed = session.tab.seed, let child = session.resumeHint {
+            SessionFork.discardSnapshot(paths: paths, child: child, seed: seed)
+        }
+        persistOpenSessions()
         session.terminal.terminate()
         sessionAgents[id] = nil
         requests.expire(sessionId: id, reason: "session closed")
+        notifications.remove(id: "needs-\(id)")
+        notifications.remove(id: "turn-\(id)")
         policyBook.remove(sessionId: id)
         // claude reads settings.json only at startup, so it can go as soon as the process is signalled.
         paths.removeSessionDirectory(sessionId: id)
@@ -305,7 +440,7 @@ final class AppModel {
         journal.save(RestorePlan.records(from: sessions.map {
             OpenSessionSnapshot(agentId: $0.agentId, projectPath: $0.projectPath, createdAt: $0.createdAt,
                                 state: $0.state, selected: $0.id == selectedId, fallbackResumeId: $0.resumeHint,
-                                title: $0.customName ?? $0.state.firstPrompt)
+                                title: $0.customName ?? $0.state.firstPrompt, tab: $0.tab)
         }, agents: AgentRegistry.all))
     }
 
@@ -323,7 +458,8 @@ final class AppModel {
         for record in plan {
             guard let agent = AgentRegistry.agent(id: record.agentId),
                   let id = await startSession(in: record.projectPath, agent: agent, resumeId: record.resumeId,
-                                              title: record.title, lastActivityAt: record.lastActivityAt ?? record.createdAt)
+                                              title: record.title, lastActivityAt: record.lastActivityAt ?? record.createdAt,
+                                              tab: record.tab ?? SessionTab())
             else { continue }
             restoredIds.insert(id)
             if record.selected { restoredSelected = id }
@@ -334,8 +470,8 @@ final class AppModel {
             return
         }
         // F1: only override the selection if the user has not picked a different session during restore.
-        if let restoredSelected, selectedId == nil || restoredIds.contains(selectedId ?? "") {
-            selectedId = restoredSelected
+        if selectedId == nil || restoredIds.contains(selectedId ?? "") {
+            select(restoredSelected ?? sessions.first?.id)
         }
         restoring = false
         persistOpenSessions()

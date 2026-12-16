@@ -46,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 @main
 struct AgentMasterApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @AppStorage(InspectorSettings.collapsedKey) private var inspectorCollapsed = InspectorSettings.collapsedByDefault
     @AppStorage(HotkeyMap.storageKey) private var hotkeys = HotkeyMap()
     @AppStorage(GeneralSettings.overviewKey) private var overviewEnabled = true
@@ -79,14 +80,20 @@ struct AgentMasterApp: App {
                 Button(delegate.model.overviewShowing ? "Hide Overview" : "Show Overview") { delegate.model.toggleOverview() }
                     .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.showOverview)?.keyboardShortcut)
                     .disabled(!overviewEnabled)
-                Button(inspectorCollapsed ? "Show Inspector" : "Hide Inspector") { inspectorCollapsed.toggle() }
-                    .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.toggleInspector)?.keyboardShortcut)
+                Button(sidebarCollapsed ? "Show Sidebar" : "Hide Sidebar") { sidebarCollapsed.toggle() }
+                    .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.toggleSidebar)?.keyboardShortcut)
+                let visible = delegate.model.selected?.showsPanel(collapsed: inspectorCollapsed) == true
+                Button(visible ? "Hide Right Panel" : "Show Right Panel") {
+                    delegate.model.toggleInspector(collapsed: inspectorCollapsed)
+                }
+                .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.toggleInspector)?.keyboardShortcut)
+                .disabled(delegate.model.overviewShowing || delegate.model.selected == nil)
                 Button("Summarize Session") { delegate.model.selectedId.map(delegate.model.summarize) }
                     .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.summarize)?.keyboardShortcut)
                     .disabled(delegate.model.selectedId == nil)
             }
             CommandGroup(replacing: .saveItem) {
-                // In the main window ⌘W closes the selected session; elsewhere (Settings) it closes the window.
+                // In the main window ⌘W closes the preview first, then the session.
                 // SwiftUI autosaves the `Window(id: "main")` frame under the scene id.
                 Button("Close") {
                     let inMain = NSApp.keyWindow?.frameAutosaveName == "main"
@@ -100,5 +107,6 @@ struct AgentMasterApp: App {
             SettingsView(model: delegate.model)
                 .preferredColorScheme(.dark)
         }
+        .defaultSize(width: 950, height: 680)
     }
 }

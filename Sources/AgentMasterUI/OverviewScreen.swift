@@ -25,17 +25,8 @@ public struct OverviewScreen: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 summary
-                // Side by side when there is room, as on the reference board; stacked in a narrow window.
-                ViewThatFits(in: .horizontal) {
-                    HStack(alignment: .top, spacing: 16) {
-                        block(.needsYou, board.needsYou).frame(minWidth: 360)
-                        block(.doing, board.doing).frame(minWidth: 360)
-                    }
-                    VStack(spacing: 16) {
-                        block(.needsYou, board.needsYou)
-                        block(.doing, board.doing)
-                    }
-                }
+                if !board.needsYou.isEmpty { block(.needsYou, board.needsYou) }
+                if !board.doing.isEmpty { block(.doing, board.doing) }
                 if !board.done.isEmpty { block(.done, board.done) }
                 if !board.quiet.isEmpty || !board.stale.isEmpty { otherSessions }
             }
@@ -47,44 +38,28 @@ public struct OverviewScreen: View {
     }
 
     private var summary: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 8) {
             Text(Self.headline(waiting: board.waiting))
-                .font(.system(size: 26, weight: .bold))
+                .font(.system(size: 26, weight: .semibold))
                 .foregroundStyle(Palette.text)
-            HStack(alignment: .top, spacing: 44) {
-                stat(board.needsYou.count, "waiting on you")
-                stat(board.doing.count, "in progress")
-                stat(board.done.count, "done, not seen yet")
-            }
+            Text("\(board.doing.count) in progress · \(board.done.count) completed since your last visit")
+                .font(.system(size: 14)).foregroundStyle(Palette.muted)
         }
-        .padding(24)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Panel())
-    }
-
-    private func stat(_ value: Int, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(value)").font(.system(size: 28, weight: .semibold, design: .rounded)).foregroundStyle(Palette.text)
-            Text(label).font(.system(size: 13)).foregroundStyle(Palette.muted)
-        }
+        .padding(.bottom, 10)
     }
 
     private func block(_ status: BoardStatus, _ cards: [BoardCard]) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             BlockTitle(text: Self.blockTitle(status), color: Self.color(status))
                 .padding(.bottom, 6)
-            if cards.isEmpty {
-                Text(Self.emptyText(status)).font(.system(size: 13)).foregroundStyle(Palette.faint).padding(.vertical, 12)
-            }
             ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
                 if index > 0 { HairLine() }
                 CardRow(card: card, now: now, onOpen: { onOpen(card.sessionId) },
                         onAcknowledge: card.status == .doing ? nil : { onAcknowledge(card) })
             }
         }
-        .padding(20)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Panel())
     }
 
     /// Sessions with nothing on the board: those touched today one per line, older ones folded into one line.
@@ -97,7 +72,7 @@ public struct OverviewScreen: View {
             if !board.stale.isEmpty {
                 Button { showsStale.toggle() } label: {
                     HStack(spacing: 6) {
-                        Text(showsStale ? "▾" : "▸").foregroundStyle(Palette.faint).frame(width: 10)
+                        Image(systemName: showsStale ? "chevron.down" : "chevron.right").foregroundStyle(Palette.muted).frame(width: 12)
                         Text(Self.staleLine(board.stale.count)).foregroundStyle(Palette.muted)
                     }
                     .font(.system(size: 13))
@@ -112,9 +87,7 @@ public struct OverviewScreen: View {
                 }
             }
         }
-        .padding(20)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(Panel())
     }
 
     static func headline(waiting: Int) -> String {
@@ -134,14 +107,6 @@ public struct OverviewScreen: View {
         case .needsYou: return "Needs you"
         case .doing: return "In progress"
         case .done: return "Done, not seen yet"
-        }
-    }
-
-    static func emptyText(_ status: BoardStatus) -> String {
-        switch status {
-        case .needsYou: return "Nothing is waiting on you."
-        case .doing: return "No session is working."
-        case .done: return ""
         }
     }
 
@@ -166,15 +131,6 @@ public struct OverviewScreen: View {
         formatter.unitsStyle = .abbreviated
         return formatter
     }()
-}
-
-/// A block's rounded panel.
-private struct Panel: View {
-    var body: some View {
-        RoundedRectangle(cornerRadius: 14)
-            .fill(Color.white.opacity(0.03))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Color.white.opacity(0.08), lineWidth: 1))
-    }
 }
 
 private struct BlockTitle: View {
@@ -242,7 +198,7 @@ private struct CardRow: View {
             Text([card.projectName, card.sessionTitle == card.title ? nil : card.sessionTitle, card.agentName,
                   OverviewScreen.ago.localizedString(for: card.lastActivityAt, relativeTo: now)].compactMap { $0 }
                     .joined(separator: "  ·  "))
-                .font(.system(size: 11)).foregroundStyle(Palette.faint).lineLimit(1)
+                .font(.system(size: 12)).foregroundStyle(Palette.muted).lineLimit(1)
         }
         .padding(.vertical, 12)
         .padding(.horizontal, 8)

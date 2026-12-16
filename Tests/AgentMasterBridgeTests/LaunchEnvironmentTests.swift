@@ -59,6 +59,19 @@ final class LaunchEnvironmentTests: XCTestCase {
         XCTAssertFalse(LaunchEnvironment.strippedKeys.contains("CLAUDE_CODE_USE_BEDROCK"))
     }
 
+    func testInteractiveSessionDropsCodexToolEnvironmentButRespectsAnExplicitNoColor() {
+        let base = ["CODEX_CI": "1", "NO_COLOR": "1", "TERM": "dumb", "CODEX_HOME": "/work/codex",
+                    "CFFIXED_USER_HOME": "/preview"]
+        let env = LaunchEnvironment.sessionEnvironment(base: base, sessionId: "S", socketPath: "/s")
+        XCTAssertNil(env["NO_COLOR"])
+        XCTAssertNil(env["CODEX_CI"])
+        XCTAssertNil(env["CFFIXED_USER_HOME"])
+        XCTAssertEqual(env["CODEX_HOME"], "/work/codex")
+        XCTAssertEqual(env["COLORTERM"], "truecolor")
+        let plain = LaunchEnvironment.sessionEnvironment(base: ["NO_COLOR": "1"], sessionId: "S", socketPath: "/s")
+        XCTAssertEqual(plain["NO_COLOR"], "1")
+    }
+
     func testExistingLangIsKept() {
         let env = LaunchEnvironment.sessionEnvironment(base: ["LANG": "zh_CN.UTF-8"], sessionId: "S", socketPath: "/s")
         XCTAssertEqual(env["LANG"], "zh_CN.UTF-8")

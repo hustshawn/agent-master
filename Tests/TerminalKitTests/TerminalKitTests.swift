@@ -6,6 +6,89 @@ import AgentMasterCore
 
 @MainActor
 final class TerminalKitTests: XCTestCase {
+    func testPlainClickPreviewsLocalPathsAtTheirLineAndDraggingDoesNot() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("Sources"), withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for name in ["Sources/A.swift", "Package.swift"] {
+            try Data().write(to: dir.appendingPathComponent(name))
+        }
+        let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        view.workingDirectory = dir.path
+        var previews: [String] = []
+        view.onPreview = { url, line in previews.append("\(url.lastPathComponent):\(line ?? 0)") }
+        view.feed(text: "see Sources/A.swift:12:3 and Package.swift:7\r\n")
+        let size = view.getOptimalFrameSize()
+        let dims = view.terminalStateSnapshot().dimensions
+        func event(_ type: NSEvent.EventType, _ column: Int) throws -> NSEvent {
+            let point = NSPoint(x: (CGFloat(column) + 0.5) * size.width / CGFloat(dims.cols),
+                                y: view.bounds.height - size.height / CGFloat(dims.rows) / 2)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [],
+                timestamp: 0, windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        for column in [8, 33, 26] {
+            view.mouseDown(with: try event(.leftMouseDown, column))
+            view.mouseUp(with: try event(.leftMouseUp, column))
+        }
+        view.mouseDown(with: try event(.leftMouseDown, 4))
+        view.mouseDragged(with: try event(.leftMouseDragged, 14))
+        view.mouseUp(with: try event(.leftMouseUp, 14))
+        XCTAssertEqual(previews, ["A.swift:12", "Package.swift:7"])
+        XCTAssertTrue(view.selectionActive)
+    }
+
+    func testFileURLWithLineAnchorPreviewsTheDecodedPath() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("测试 \(UUID()).swift")
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 600, height: 300))
+        var previews: [String] = []
+        view.onPreview = { url, line in previews.append("\(url.lastPathComponent):\(line ?? 0)") }
+        let link = file.absoluteString + "#L42"
+        view.requestOpenLink(source: view, request: TerminalLinkRequest(link: link, params: [:], isExplicit: true))
+        XCTAssertEqual(previews, ["\(file.lastPathComponent):42"])
+        XCTAssertNil(AgentTerminalView.linkURL("file://remote.example/tmp/path", relativeTo: "/tmp"))
+    }
+
+    func testClickPathsWithSpacesAndDirectoriesInRestoredOutput() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("Application Support/AgentMaster Preview/sessions/old", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("test.md")
+        try Data("report".utf8).write(to: file)
+        for (text, target) in [(file.path, file), ("Write(\(file.path))", file),
+                               (folder.path + "/", folder), (folder.absoluteString, folder),
+                               ("test.md (\(file.absoluteString))", file)] {
+            let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 700, height: 360))
+            var clicks: [URL] = []
+            view.onPreview = { url, _ in clicks.append(url) }
+            view.feed(text: text + "\r\n")
+            let frame = view.getOptimalFrameSize()
+            let dims = view.terminalStateSnapshot().dimensions
+            for offset in [text.count - 4, text.distance(from: text.startIndex, to: try XCTUnwrap(text.range(of: "Support")).lowerBound)] {
+                let point = NSPoint(x: (CGFloat(offset % dims.cols) + 0.5) * frame.width / CGFloat(dims.cols),
+                                    y: view.bounds.height - (CGFloat(offset / dims.cols) + 0.5) * frame.height / CGFloat(dims.rows))
+                func event(_ type: NSEvent.EventType) throws -> NSEvent {
+                    try XCTUnwrap(NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: 0,
+                        windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+                }
+                view.mouseDown(with: try event(.leftMouseDown))
+                view.mouseUp(with: try event(.leftMouseUp))
+                XCTAssertEqual(view.fileURL(at: point)?.path, target.path, text)
+            }
+            XCTAssertEqual(clicks.map(\.path), [target.path, target.path], text)
+        }
+    }
+
+    func testBasenameWithLineNumberIsNotAURLScheme() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("Example-\(UUID()).swift")
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let url = AgentTerminalView.linkURL(file.lastPathComponent + ":15", relativeTo: file.deletingLastPathComponent().path)
+        XCTAssertEqual(url?.path, file.standardizedFileURL.path)
+    }
+
     func testEnvironmentStringsAreSortedKeyValuePairs() {
         let launch = TerminalLaunch(executable: "/bin/sh", args: [], environment: ["B": "2", "A": "x=y"], currentDirectory: "/")
         XCTAssertEqual(launch.environmentStrings, ["A=x=y", "B=2"])

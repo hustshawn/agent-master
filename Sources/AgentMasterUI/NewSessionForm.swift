@@ -36,6 +36,7 @@ public struct NewSessionRequest: Equatable {
     public let projectPath: String
     public let agentId: String
     public let model: String?
+    public let title: String?
 }
 
 /// The floating panel behind every ＋: pick the agent, optionally a model other than its default, and the project.
@@ -51,8 +52,10 @@ public struct NewSessionForm: View {
     @State private var modelTag = AgentChoiceSelection.followTag
     @State private var customModel = ""
     @State private var project: String?
+    @State private var title = ""
 
     public init(agents: [NewSessionAgent], initialProject: String?, projects: [String] = [],
+                initialAgent: String? = nil,
                 chooseFolder: @escaping () -> String? = { nil },
                 onStart: @escaping (NewSessionRequest) -> Void, onCancel: @escaping () -> Void) {
         self.agents = agents
@@ -60,7 +63,7 @@ public struct NewSessionForm: View {
         self.chooseFolder = chooseFolder
         self.onStart = onStart
         self.onCancel = onCancel
-        _agentId = State(initialValue: Self.initialAgentId(agents))
+        _agentId = State(initialValue: agents.first { $0.isInstalled && $0.id == initialAgent }?.id ?? Self.initialAgentId(agents))
         _project = State(initialValue: initialProject ?? projects.first)
     }
 
@@ -72,21 +75,24 @@ public struct NewSessionForm: View {
         VStack(alignment: .leading, spacing: 20) {
             Text("New Session").font(.system(size: 22, weight: .semibold)).foregroundStyle(Palette.text)
 
+            field("Session title") {
+                TextField("Optional", text: $title).textFieldStyle(.roundedBorder).controlSize(.large)
+            }
+            field("Project") { projectRow }
             field("Agent") {
                 HStack(spacing: 12) {
                     ForEach(agents) { agentCard($0) }
                 }
             }
 
-            if let agent { field("Model") { modelRows(agent) } }
-
-            field("Project") { projectRow }
+            if let agent { field("Model for this session") { modelRows(agent) } }
 
             HStack(spacing: 10) {
                 Spacer()
                 Button("Cancel", action: onCancel).keyboardShortcut(.cancelAction)
                 Button("Start", action: start).keyboardShortcut(.defaultAction)
-                    .disabled(project == nil || agent?.isInstalled != true)
+                    .disabled(project == nil || agent?.isInstalled != true ||
+                        (modelTag == AgentChoiceSelection.customTag && customModel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
             .controlSize(.large)
         }
@@ -98,7 +104,7 @@ public struct NewSessionForm: View {
 
     private func field(_ title: String, @ViewBuilder content: () -> some View) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(title.uppercased()).font(.system(size: 12, weight: .semibold)).foregroundStyle(Palette.muted)
+            Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(Palette.muted)
             content()
         }
     }
@@ -184,7 +190,10 @@ public struct NewSessionForm: View {
 
     private func start() {
         guard let project, let agent else { return }
-        onStart(NewSessionRequest(projectPath: project, agentId: agent.id, model: Self.model(tag: modelTag, custom: customModel)))
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        onStart(NewSessionRequest(projectPath: project, agentId: agent.id,
+                                  model: Self.model(tag: modelTag, custom: customModel),
+                                  title: trimmed.isEmpty ? nil : trimmed))
     }
 
     /// The model to launch with: nil for the default row or an empty custom field.

@@ -57,6 +57,36 @@ final class AppPathsTests: XCTestCase {
         paths().removeAllSessionDirectories()   // already gone: no crash
     }
 
+    func testClosingAndRestoringKeepAgentOutputsAtTheOriginalPaths() throws {
+        let paths = paths()
+        for id in ["closed", "restored"] {
+            let settings = try paths.writeSettings(Data("{}".utf8), sessionId: id)
+            let folder = paths.sessionDirectory(id)
+            let output = folder.appendingPathComponent("test.md")
+            let nested = folder.appendingPathComponent("site/index.html")
+            try FileManager.default.createDirectory(at: nested.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("report".utf8).write(to: output)
+            try Data("page".utf8).write(to: nested)
+            if id == "closed" { paths.removeSessionDirectory(sessionId: id) }
+            paths.removeAllSessionDirectories()
+            XCTAssertFalse(FileManager.default.fileExists(atPath: settings.path))
+            XCTAssertEqual(try String(contentsOf: output, encoding: .utf8), "report")
+            XCTAssertEqual(try String(contentsOf: nested, encoding: .utf8), "page")
+        }
+    }
+
+    func testCleanupDoesNotFollowDirectorySymlinks() throws {
+        let paths = paths()
+        let real = root.appendingPathComponent("project")
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        let settings = real.appendingPathComponent("settings.json")
+        try Data("keep".utf8).write(to: settings)
+        _ = try paths.writeSettings(Data(), sessionId: "other")
+        try FileManager.default.createSymbolicLink(at: paths.sessionDirectory("link"), withDestinationURL: real)
+        paths.removeAllSessionDirectories()
+        XCTAssertEqual(try String(contentsOf: settings, encoding: .utf8), "keep")
+    }
+
     func testOpenSessionsFileLivesInTheSupportDirectory() {
         XCTAssertEqual(paths().openSessionsURL.path, root.appendingPathComponent("Support Dir/open-sessions.json").path)
     }

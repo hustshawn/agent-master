@@ -2,6 +2,8 @@ import Foundation
 import AgentMasterCore
 
 public enum GeneralSettings {
+    public static let rememberBranchKey = "rememberBranch"
+    public static let keepPanelKey = "keepPanelOnTaskSwitch"
     public static let restoreSessionsOnLaunchKey = "restoreSessionsOnLaunch"
 
     public static func restoreSessionsOnLaunch(_ defaults: UserDefaults) -> Bool {
@@ -92,9 +94,10 @@ public struct OpenSessionSnapshot {
     public let fallbackResumeId: String?
     public let title: String?
     public let reviewed: Bool?
+    public let tab: SessionTab?
 
     public init(agentId: String, projectPath: String, createdAt: Date, state: SessionState, selected: Bool,
-                fallbackResumeId: String?, title: String? = nil, reviewed: Bool? = nil) {
+                fallbackResumeId: String?, title: String? = nil, reviewed: Bool? = nil, tab: SessionTab? = nil) {
         self.agentId = agentId
         self.projectPath = projectPath
         self.createdAt = createdAt
@@ -103,6 +106,7 @@ public struct OpenSessionSnapshot {
         self.fallbackResumeId = fallbackResumeId
         self.title = title
         self.reviewed = reviewed
+        self.tab = tab
     }
 }
 
@@ -117,7 +121,7 @@ public enum RestorePlan {
             return OpenSessionRecord(agentId: snapshot.agentId, projectPath: snapshot.projectPath,
                                      createdAt: snapshot.createdAt, resumeId: resumeId, selected: snapshot.selected,
                                      title: snapshot.title, reviewed: snapshot.reviewed,
-                                     lastActivityAt: snapshot.state.lastActivityAt)
+                                     lastActivityAt: snapshot.state.lastActivityAt, tab: snapshot.tab)
         }
     }
 
@@ -126,7 +130,7 @@ public enum RestorePlan {
                             directoryExists: (String) -> Bool) -> [OpenSessionRecord] {
         records
             .filter { record in
-                !record.resumeId.isEmpty
+                record.tab?.hidden != true && !record.resumeId.isEmpty
                     && agents.contains { $0.id == record.agentId && $0.supportsResume }
                     && directoryExists(record.projectPath)
             }

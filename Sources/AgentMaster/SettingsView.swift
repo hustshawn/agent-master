@@ -7,13 +7,16 @@ import AgentMasterUI
 struct SettingsView: View {
     let model: AppModel
     @State private var preferences: [String: AgentPreferences] = [:]
-    @AppStorage(GeneralSettings.restoreSessionsOnLaunchKey) private var restoreSessions = true
-    @AppStorage(GeneralSettings.aiSessionTitlesKey) private var aiSessionTitles = true
-    @AppStorage(GeneralSettings.overviewKey) private var overview = true
-    @AppStorage(GeneralSettings.progressSummariesKey) private var progressSummaries = true
-    @AppStorage(GeneralSettings.notifyNeedsYouKey) private var notifyNeedsYou = true
-    @AppStorage(GeneralSettings.notifyTurnFinishedKey) private var notifyTurnFinished = false
-    @AppStorage(HotkeyMap.storageKey) private var hotkeys = HotkeyMap()
+    @State private var selection = AgentRegistry.defaultAgent.id
+    @State private var restoreSessions = true
+    @State private var aiSessionTitles = true
+    @State private var overview = true
+    @State private var progressSummaries = true
+    @State private var notifyNeedsYou = true
+    @State private var notifyTurnFinished = false
+    @State private var rememberBranch = true
+    @State private var keepPanel = true
+    @State private var hotkeys = HotkeyMap()
     @State private var switchProblem: String?
     @State private var policies = GeneralSettings.policies(.standard)
     /// As typed, blank lines included; saved as the patterns without them.
@@ -36,9 +39,10 @@ struct SettingsView: View {
                     optionId: optionId, preferences: preferences[agentId] ?? store.preferences(for: agentId)) ?? false
             },
             onSet: { agentId, optionId, value in
-                store.set(value, agentId: agentId, optionId: optionId)
-                preferences[agentId] = store.preferences(for: agentId)
-            }) {
+                var prefs = preferences[agentId] ?? store.preferences(for: agentId)
+                prefs.values[optionId] = value
+                preferences[agentId] = prefs
+            }, selection: $selection, onReset: resetPage, onCancel: close, onSave: save) {
             Section {
                 Toggle(isOn: $restoreSessions) {
                     VStack(alignment: .leading, spacing: 3) {
@@ -75,9 +79,17 @@ struct SettingsView: View {
                     settingLabel("When a turn finishes", note: "In a session you are not looking at. Without sound.")
                 }
             }
+            Section("Tabs and panels") {
+                Toggle("Remember the last tab for each task", isOn: $rememberBranch)
+                Toggle("Keep the right panel open when switching tasks", isOn: $keepPanel)
+            }
         } policies: {
             policySections
         } shortcuts: {
+            Section("Session tabs") {
+                LabeledContent("Next visible tab", value: "⌃ Tab")
+                LabeledContent("Previous visible tab", value: "⌃ ⇧ Tab")
+            }
             Section {
                 LabeledContent {
                     VStack(alignment: .trailing, spacing: 3) {
@@ -115,6 +127,72 @@ struct SettingsView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .onAppear(perform: load)
+    }
+
+    private func load() {
+        let defaults = UserDefaults.standard
+        selection = model.selected?.agentId ?? AgentRegistry.defaultAgent.id
+        preferences = [:]
+        restoreSessions = GeneralSettings.restoreSessionsOnLaunch(defaults)
+        aiSessionTitles = GeneralSettings.aiSessionTitles(defaults)
+        overview = GeneralSettings.overview(defaults)
+        progressSummaries = defaults.object(forKey: GeneralSettings.progressSummariesKey) as? Bool ?? true
+        notifyNeedsYou = GeneralSettings.notifyNeedsYou(defaults)
+        notifyTurnFinished = GeneralSettings.notifyTurnFinished(defaults)
+        keepPanel = defaults.object(forKey: GeneralSettings.keepPanelKey) as? Bool ?? true
+        rememberBranch = defaults.object(forKey: GeneralSettings.rememberBranchKey) as? Bool ?? true
+        hotkeys = defaults.string(forKey: HotkeyMap.storageKey).flatMap(HotkeyMap.init(rawValue:)) ?? HotkeyMap()
+        switchProblem = nil
+        policies = GeneralSettings.policies(defaults)
+        patternsText = policies.dangerousBash.patterns.joined(separator: "\n")
+    }
+
+    private func resetPage() {
+        switch selection {
+        case "general":
+            restoreSessions = true
+            aiSessionTitles = true
+            overview = true
+            progressSummaries = true
+            notifyNeedsYou = true
+            notifyTurnFinished = false
+            rememberBranch = true
+            keepPanel = true
+        case "policies":
+            policies = PolicySettings()
+            patternsText = ""
+        case "shortcuts":
+            hotkeys = HotkeyMap()
+            switchProblem = nil
+        default:
+            preferences[selection] = AgentPreferences()
+        }
+    }
+
+    private func close() {
+        NSApp.keyWindow?.performClose(nil)
+    }
+
+    private func save() {
+        for (id, prefs) in preferences {
+            guard let agent = AgentRegistry.agent(id: id) else { continue }
+            for option in agent.options(environment: model.capturedEnvironment ?? [:]) {
+                store.set(prefs.values[option.id], agentId: id, optionId: option.id)
+            }
+        }
+        let defaults = UserDefaults.standard
+        defaults.set(restoreSessions, forKey: GeneralSettings.restoreSessionsOnLaunchKey)
+        defaults.set(aiSessionTitles, forKey: GeneralSettings.aiSessionTitlesKey)
+        defaults.set(overview, forKey: GeneralSettings.overviewKey)
+        defaults.set(progressSummaries, forKey: GeneralSettings.progressSummariesKey)
+        defaults.set(notifyNeedsYou, forKey: GeneralSettings.notifyNeedsYouKey)
+        defaults.set(notifyTurnFinished, forKey: GeneralSettings.notifyTurnFinishedKey)
+        defaults.set(rememberBranch, forKey: GeneralSettings.rememberBranchKey)
+        defaults.set(keepPanel, forKey: GeneralSettings.keepPanelKey)
+        defaults.set(hotkeys.rawValue, forKey: HotkeyMap.storageKey)
+        GeneralSettings.setPolicies(policies, defaults)
+        close()
     }
 
     /// The Policies page (ADR 0017): stored as one JSON value under the server's key name.
@@ -157,7 +235,6 @@ struct SettingsView: View {
 
     private func updatePolicies(_ change: (inout PolicySettings) -> Void) {
         change(&policies)
-        GeneralSettings.setPolicies(policies, .standard)
     }
 
     private func settingLabel(_ title: String, note: String) -> some View {

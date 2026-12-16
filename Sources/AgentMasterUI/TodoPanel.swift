@@ -12,15 +12,19 @@ public struct TodoPanel: View {
         if todos.isEmpty {
             EmptyHint("No tasks yet")
         } else {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
                 ForEach(todos) { todo in
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        Text(StatusGlyph.symbol(for: todo.status)).foregroundStyle(Color(hex: StatusGlyph.colorHex(for: todo.status)))
+                        Image(systemName: todo.status == .completed ? "checkmark.circle.fill" :
+                              todo.status == .inProgress ? "circle.lefthalf.filled" : "circle")
+                            .foregroundStyle(Color(hex: StatusGlyph.colorHex(for: todo.status)))
+                            .accessibilityLabel(todo.status == .inProgress ? "In progress" : todo.status.rawValue)
                         Text(todo.subject)
                             .foregroundStyle(todo.status == .completed ? Palette.muted : Palette.text)
                             .lineLimit(2)
                     }
-                    .font(MuseFont.body)
+                    .font(.system(size: 13))
+                    .padding(.horizontal, 6)
                 }
             }
         }

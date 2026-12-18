@@ -6,6 +6,71 @@ import AgentMasterCore
 
 @MainActor
 final class TerminalKitTests: XCTestCase {
+    func testCodexActiveDocumentRequiresAUniqueSessionFile() {
+        let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
+        let file = URL(fileURLWithPath: "/project/AWS-Nitro-ECS-EKS.md")
+        let other = URL(fileURLWithPath: "/project/AWS-Other-EKS.md")
+        view.feed(text: " chat │ notes.txt × \u{1b}[1m AWS-…KS.md × \u{1b}[0m       +  ›\r\n")
+        XCTAssertEqual(view.codexDocument(in: [file]), file)
+        XCTAssertNil(view.codexDocument(in: [file, other]))
+        view.feed(text: "\u{1b}[H\u{1b}[2K chat │ AWS-…KS.md ×       +  ›")
+        XCTAssertNil(view.codexDocument(in: [file]))
+    }
+
+    func testCodexDocumentClickUsesTheReplyTargetEvenWithMouseReporting() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("AWS-Nitro-ECS-EKS.md")
+        try Data("# Report".utf8).write(to: file)
+        let label = "打开 AWS Nitro Sandboxes 研究原稿.md"
+        let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 720, height: 320))
+        view.workingDirectory = "/tmp"
+        view.fileLinks = TerminalFileLink.parse("[\(label)](\(file.path))", relativeTo: "/tmp")
+        var previews: [URL] = []
+        view.onPreview = { url, _ in previews.append(url) }
+        view.feed(text: "\u{1b}[?1000h\u{1b}[?1006h  \u{1b}[4;34m\(label)\u{1b}[0m   other\r\n")
+        let frame = view.getOptimalFrameSize()
+        let dims = view.terminalStateSnapshot().dimensions
+        func event(_ kind: NSEvent.EventType, _ column: Int) throws -> NSEvent {
+            let point = NSPoint(x: (CGFloat(column) + 0.5) * frame.width / CGFloat(dims.cols),
+                                y: view.bounds.height - frame.height / CGFloat(dims.rows) / 2)
+            return try XCTUnwrap(NSEvent.mouseEvent(with: kind, location: point, modifierFlags: [], timestamp: 0,
+                windowNumber: 0, context: nil, eventNumber: 0, clickCount: 1, pressure: 1))
+        }
+        let down = try event(.leftMouseDown, 10)
+        XCTAssertEqual(view.fileURL(at: down.locationInWindow)?.path, file.path)
+        view.mouseDown(with: down)
+        XCTAssertFalse(view.allowMouseReporting)
+        view.mouseUp(with: try event(.leftMouseUp, 10))
+        XCTAssertTrue(view.allowMouseReporting)
+        view.mouseDown(with: try event(.leftMouseDown, 47))
+        XCTAssertTrue(view.allowMouseReporting)
+        view.mouseUp(with: try event(.leftMouseUp, 47))
+        view.mouseDown(with: down)
+        view.mouseDragged(with: try event(.leftMouseDragged, 18))
+        view.mouseUp(with: try event(.leftMouseUp, 18))
+        XCTAssertTrue(view.selectionActive)
+        XCTAssertEqual(previews.map(\.path), [file.path])
+    }
+
+    func testReplyLinksKeepLocalTargetsAndSkipExamplesAndWebLinks() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let file = folder.appendingPathComponent("A B.swift")
+        try Data().write(to: file)
+        let reply = """
+        [Read the **code**](A%20B.swift#L19) [More](https://example.org/a.md)
+        [Other](\(file.absoluteString)) [Missing](missing.md)
+        `[example](A%20B.swift)` [Remote](file://remote\(file.path))
+        """
+        let links = TerminalFileLink.parse(reply, relativeTo: folder.path)
+        XCTAssertEqual(links.map(\.label), ["Read the code", "Other"])
+        XCTAssertEqual(links.map(\.url.path), [file.path, file.path])
+        XCTAssertEqual(links.map(\.line), [19, nil])
+    }
+
     func testPlainClickPreviewsLocalPathsAtTheirLineAndDraggingDoesNot() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("Sources"), withIntermediateDirectories: true)

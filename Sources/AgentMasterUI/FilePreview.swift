@@ -90,40 +90,53 @@ public struct FilePreviewPanel: View {
 
     public var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: "doc.text").foregroundStyle(Palette.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(preview.url.lastPathComponent).font(.system(size: 13, weight: .semibold))
-                    let path = FileActions.displayPath(preview.url, relativeTo: directory)
-                    if path != preview.url.lastPathComponent {
-                        Text(path).font(.system(size: 11)).foregroundStyle(Palette.muted)
+            VStack(spacing: 4) {
+                HStack(spacing: 6) {
+                    if let onInspect {
+                        Button(action: onInspect) { Image(systemName: "list.bullet") }
+                            .help("Session files and activity").accessibilityLabel("Session files and activity")
                     }
-                }
-                .lineLimit(1).truncationMode(.middle).help(preview.url.path)
-                Spacer(minLength: 0)
-                if case .text(let source) = content, source.markdownHTML != nil {
-                    Button { rendered.toggle() } label: {
-                        Image(systemName: rendered ? "chevron.left.forwardslash.chevron.right" : "eye")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(preview.url.lastPathComponent).font(.system(size: 14, weight: .semibold))
+                        let path = FileActions.displayPath(preview.url, relativeTo: directory)
+                        let parent = (path as NSString).deletingLastPathComponent
+                        if !parent.isEmpty {
+                            Text(parent).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                        }
                     }
-                    .help(rendered ? "Show source" : "Render Markdown")
-                    .accessibilityLabel(rendered ? "Show source" : "Render Markdown")
+                    .lineLimit(1).truncationMode(.middle).help(preview.url.path)
+                    .contextMenu { FileMenuItems(url: preview.url) }
+                    Spacer(minLength: 0)
+                    Button(action: onClose) { Image(systemName: "xmark") }
+                        .help("Close preview").accessibilityLabel("Close preview")
                 }
-                Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Reload file").accessibilityLabel("Reload file")
-                Menu { FileMenuItems(url: preview.url) } label: {
-                    Image(systemName: "ellipsis").frame(width: 26, height: 28).contentShape(Rectangle())
+                HStack(spacing: 4) {
+                    if case .text(let source) = content, source.markdownHTML != nil {
+                        Picker("Markdown view", selection: $rendered) {
+                            Text("Preview").tag(true)
+                            Text("Source").tag(false)
+                        }
+                        .labelsHidden().pickerStyle(.segmented).fixedSize()
+                    } else if case .text(let source) = content {
+                        let count = source.starts.count - (source.text.isEmpty || source.text.last?.isNewline == true ? 1 : 0)
+                        Text(count == 1 ? "1 line" : "\(count) lines")
+                            .foregroundStyle(Palette.muted)
+                    }
+                    Spacer(minLength: 0)
+                    Button { revision += 1 } label: { Image(systemName: "arrow.clockwise") }
+                        .help("Reload file").accessibilityLabel("Reload file")
+                    Button { FileActions.open(preview.url) } label: { Image(systemName: "arrow.up.forward.app") }
+                        .help("Open externally").accessibilityLabel("Open externally")
+                    Menu { FileMenuItems(url: preview.url) } label: {
+                        Image(systemName: "ellipsis").frame(width: 26, height: 28).contentShape(Rectangle())
+                    }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+                    .accessibilityLabel("File actions").help("Open with, copy path or show in Finder")
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .accessibilityLabel("File actions").help("Open, copy path or show in Finder")
-                if let onInspect {
-                    Button(action: onInspect) { Image(systemName: "text.alignleft") }
-                        .help("Show inspector").accessibilityLabel("Show inspector")
-                }
-                Button(action: onClose) { Image(systemName: "xmark") }
-                    .help("Close preview").accessibilityLabel("Close preview")
+                .font(.system(size: 12)).frame(height: 30)
             }
             .buttonStyle(IconButtonStyle())
-            .padding(.horizontal, 12).frame(height: 52)
+            .padding(.horizontal, 12).padding(.vertical, 9)
             .background(Palette.panel)
             Divider()
             Group {
@@ -206,9 +219,9 @@ private struct SourceView: NSViewRepresentable {
         let paragraph = NSMutableParagraphStyle()
         paragraph.firstLineHeadIndent = 40
         paragraph.headIndent = 40
-        paragraph.lineSpacing = 3
+        paragraph.lineSpacing = 5
         text.textStorage?.setAttributedString(NSAttributedString(string: source.text, attributes: [
-            .font: NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular),
+            .font: NSFont.monospacedSystemFont(ofSize: 13, weight: .regular),
             .foregroundColor: NSColor(Palette.text),
             .paragraphStyle: paragraph
         ]))

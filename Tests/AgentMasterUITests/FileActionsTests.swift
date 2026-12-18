@@ -38,4 +38,15 @@ final class FileActionsTests: XCTestCase {
         XCTAssertEqual(FileActions.ordered([code, safari], default: nil), [code, safari])
         XCTAssertEqual(FileActions.appName(chrome), "Google Chrome")
     }
+
+    func testSessionFilesIncludeLinkedAndPreviewedFilesOnceWithoutRepeatingTheCurrentFile() {
+        let current = dir.appendingPathComponent("docs/b.md")
+        let opened = dir.appendingPathComponent("c.txt")
+        let linked = dir.appendingPathComponent("a.html")
+        let changes = ["a.html", "docs/b.md"].map { FileChange(path: $0, hunks: []) }
+        let files = FileActions.recentFiles(changes, relativeTo: dir.path, opened: [opened, current],
+                                            linked: [linked, opened, dir.appendingPathComponent("gone.md")], excluding: current)
+        XCTAssertEqual(files.map(\.lastPathComponent), ["c.txt", "a.html"])
+        XCTAssertEqual(FileActions.recentFiles([], relativeTo: dir.path, linked: [current]), [current])
+    }
 }

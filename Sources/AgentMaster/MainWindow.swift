@@ -133,6 +133,9 @@ struct MainWindow: View {
                 HairLine()
             }
             TerminalHost(session: session.terminal)
+                .task(id: session.state.lastActivityAt) {
+                    await session.loadDocumentLinks(codexHome: model.capturedEnvironment?["CODEX_HOME"])
+                }
                 .id(session.id)
                 .padding(EdgeInsets(top: 8, leading: 14, bottom: 10, trailing: 0))
                 .overlay(alignment: .bottom) {
@@ -159,8 +162,8 @@ struct MainWindow: View {
         } else {
             SidePanel(state: session.state, report: session.summary,
                       summarizeShortcut: hotkeys.hotkey(for: AppHotkeys.summarize),
-                      directory: session.directory, onPreview: { session.previewFile($0) },
-                      onBack: session.preview == nil ? nil : { session.inspectingPreview = false },
+                      directory: session.directory, files: session.sessionFiles, current: session.preview?.url,
+                      onPreview: session.showFile,
                       onSummarize: { model.summarize(session.id) })
                 .id(session.id)
         }

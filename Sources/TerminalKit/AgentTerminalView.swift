@@ -1,6 +1,26 @@
 import AppKit
 import SwiftTerm
 
+/// Codex draws document links itself. The terminal cells contain the label, not the file URL.
+public struct TerminalFileLink: Hashable, Sendable {
+    public let label: String
+    public let url: URL
+    public let line: Int?
+
+    public static func parse(_ reply: String, relativeTo directory: String) -> [Self] {
+        guard reply.contains("["), let text = try? AttributedString(markdown: reply) else { return [] }
+        return text.runs[\.link].compactMap { link, range in
+            guard let link, link.isFileURL || (link.scheme == nil && link.host == nil) else { return nil }
+            let path = link.isFileURL ? link.absoluteString : link.path
+            guard let target = AgentTerminalView.destination(path, relativeTo: directory), target.url.isFileURL else { return nil }
+            let label = String(text[range].characters).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !label.isEmpty else { return nil }
+            let anchor = link.fragment.flatMap { $0.hasPrefix("L") ? Int($0.dropFirst().prefix(while: \.isNumber)) : nil }
+            return Self(label: label, url: target.url, line: target.line ?? anchor)
+        }
+    }
+}
+
 /// The terminal every session runs in. ⌘V with only an image on the clipboard (a screenshot) is handled through
 /// `pasteImage(for:)`: SwiftUI disables Edit → Paste then, so the shortcut would never reach the terminal.
 public final class AgentTerminalView: LocalProcessTerminalView {
@@ -20,6 +40,8 @@ public final class AgentTerminalView: LocalProcessTerminalView {
     }
     private var handledLink = false
     private var clickModifiers: NSEvent.ModifierFlags?
+    public var fileLinks: [TerminalFileLink] = []
+    private var pressedFile: TerminalFileLink?
 
     /// Where relative paths in the output are resolved from: the session's project directory.
     public var workingDirectory = FileManager.default.homeDirectoryForCurrentUser.path {
@@ -48,7 +70,7 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         DispatchQueue.main.async { [weak self] in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.allowMouseReporting = !self.selectionActive
+                self.allowMouseReporting = !self.selectionActive && self.pressedFile == nil
             }
         }
     }
@@ -87,6 +109,7 @@ public final class AgentTerminalView: LocalProcessTerminalView {
     }
 
     public override func requestOpenLink(source: TerminalView, request: TerminalLinkRequest) {
+        guard pressedFile == nil else { return }
         handledLink = true
         if let flags = clickModifiers, !flags.subtracting(.command).isEmpty { return }
         guard let target = Self.destination(request.link, relativeTo: workingDirectory) else {
@@ -102,6 +125,18 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         }
     }
 
+    // Reserve both halves of a document click. Forwarding even the press lets Codex open
+    // a second, text-only pane inside the PTY. SwiftTerm still handles drag selection.
+    public override func mouseDown(with event: NSEvent) {
+        if onPreview != nil, event.clickCount == 1, allowMouseReporting,
+           event.modifierFlags.intersection([.option, .shift, .control]).isEmpty,
+           let link = documentLink(at: convert(event.locationInWindow, from: nil)) {
+            pressedFile = link
+            allowMouseReporting = false
+        }
+        super.mouseDown(with: event)
+    }
+
     // SwiftTerm handles hover links, OSC 8 and drags. Bare filenames like Package.swift
     // can fall outside its link grammar, so also check the word under a plain click.
     public override func mouseUp(with event: NSEvent) {
@@ -109,6 +144,15 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         clickModifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         defer { clickModifiers = nil }
         super.mouseUp(with: event)
+        if let link = pressedFile {
+            pressedFile = nil
+            allowMouseReporting = !selectionActive
+            if !selectionActive, clickModifiers?.subtracting(.command).isEmpty == true,
+               link == documentLink(at: convert(event.locationInWindow, from: nil)) {
+                onPreview?(link.url, link.line)
+            }
+            return
+        }
         guard let onPreview, !handledLink, event.clickCount == 1, !selectionActive,
               event.modifierFlags.intersection([.option, .shift, .control]).isEmpty,
               let word = word(at: convert(event.locationInWindow, from: nil)),
@@ -143,22 +187,69 @@ public final class AgentTerminalView: LocalProcessTerminalView {
 
     /// The existing file named by the selection, or else by the word under `point`.
     func fileURL(at point: NSPoint) -> URL? {
-        let candidates = [selectionActive ? getSelection() : nil, word(at: point)]
+        let candidates = [selectionActive ? getSelection() : nil, documentLink(at: point)?.url.path, word(at: point)]
         return candidates.lazy.compactMap { $0 }
             .compactMap { Self.linkURL($0, relativeTo: self.workingDirectory) }
             .first { $0.isFileURL }
     }
 
-    private func word(at point: NSPoint) -> String? {
+    private func gridPoint(_ point: NSPoint) -> (col: Int, row: Int)? {
         guard bounds.contains(point) else { return nil }
-        let state = terminalStateSnapshot()
-        let cols = state.dimensions.cols
+        guard let dimensions = terminalInputStateSnapshot()?.dimensions else { return nil }
         let frame = getOptimalFrameSize()
         let scroller = subviews.contains { $0 is NSScroller && !$0.isHidden }
             ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle) : 0
-        let cellWidth = (frame.width - scroller) / CGFloat(cols)
-        let cellHeight = frame.height / CGFloat(state.dimensions.rows)
-        let col = Int(point.x / cellWidth), row = Int((bounds.height - point.y) / cellHeight)
+        let cellWidth = (frame.width - scroller) / CGFloat(dimensions.cols)
+        let cellHeight = frame.height / CGFloat(dimensions.rows)
+        guard cellWidth > 0, cellHeight > 0 else { return nil }
+        return (Int(point.x / cellWidth), Int((bounds.height - point.y) / cellHeight))
+    }
+
+    private func documentLink(at point: NSPoint) -> TerminalFileLink? {
+        guard !fileLinks.isEmpty, let (col, row) = gridPoint(point),
+              let rows = terminalContentSnapshot(region: .viewport)?.rows, rows.indices.contains(row) else { return nil }
+        var first = row, last = row
+        while first > 0 && rows[first].isWrapped { first -= 1 }
+        while last + 1 < rows.count && rows[last + 1].isWrapped { last += 1 }
+        let cells = rows[first...last].flatMap(\.cells)
+        let index = rows[first..<row].reduce(col) { $0 + $1.cells.count }
+        func underlined(_ i: Int) -> Bool {
+            let style = cells[i].attribute
+            return style.style.contains(.underline) || style.underlineStyle != .none || cells[i].width == 0
+        }
+        guard cells.indices.contains(index), underlined(index) else { return nil }
+        var left = index, right = index
+        while left > 0 && underlined(left - 1) { left -= 1 }
+        while right + 1 < cells.count && underlined(right + 1) { right += 1 }
+        let label = cells[left...right].filter { $0.width != 0 }.map(\.text).joined().trimmingCharacters(in: .whitespaces)
+        let matches = Set(fileLinks.filter { $0.label == label })
+        guard matches.count == 1, let match = matches.first, FileManager.default.fileExists(atPath: match.url.path) else { return nil }
+        return match
+    }
+
+    /// A document opened inside Codex (e.g. by keyboard) has a bold tab in its top row.
+    /// Its shortened title is only a hint. Never construct a path from terminal output here.
+    public func codexDocument(in files: [URL]) -> URL? {
+        guard !files.isEmpty, let row = terminalContentSnapshot(region: .viewport)?.rows.first,
+              row.text.contains("│"), row.text.contains("+"), row.text.contains("›"),
+              let end = row.cells.lastIndex(where: { $0.text == "×" && $0.attribute.style.contains(.bold) })
+        else { return nil }
+        var start = end
+        while start > 0 && row.cells[start - 1].attribute.style.contains(.bold) { start -= 1 }
+        let title = row.cells[start..<end].filter { !$0.isBlank }.map(\.text).joined().trimmingCharacters(in: .whitespaces)
+        let parts = title.components(separatedBy: "…")
+        let matches = files.filter { url in
+            let name = url.lastPathComponent
+            return name == title || (parts.count == 2 && !parts[0].isEmpty && !parts[1].isEmpty
+                && name.hasPrefix(parts[0]) && name.hasSuffix(parts[1]))
+        }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private func word(at point: NSPoint) -> String? {
+        guard let (col, row) = gridPoint(point) else { return nil }
+        let state = terminalStateSnapshot()
+        let cols = state.dimensions.cols
         let rows = state.visibleRows
         guard let index = rows.firstIndex(where: { $0.row == row }) else { return nil }
         var start = index, end = index
@@ -209,7 +300,7 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         destination(link, relativeTo: directory)?.url
     }
 
-    private static func destination(_ link: String, relativeTo directory: String) -> (url: URL, line: Int?)? {
+    nonisolated fileprivate static func destination(_ link: String, relativeTo directory: String) -> (url: URL, line: Int?)? {
         let text = link.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return nil }
         let base = URL(fileURLWithPath: directory, isDirectory: true)

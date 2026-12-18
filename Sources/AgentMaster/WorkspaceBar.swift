@@ -10,6 +10,7 @@ struct WorkspaceBar: View {
     let hotkeys: HotkeyMap
     @Binding var fork: SessionController?
     @Binding var rename: SessionController?
+    @State private var codexDocument: URL?
 
     var body: some View {
         HStack(spacing: 8) {
@@ -54,8 +55,7 @@ struct WorkspaceBar: View {
                 }.fixedSize()
                 Spacer(minLength: 0)
                 if all.count == 1 { actions(session) }
-                OpenFilesMenu(changes: session.state.changes, directory: session.directory,
-                              onPreview: { session.previewFile($0) })
+                filesMenu(session)
             } else {
                 Text(model.overviewShowing ? "Overview" : "AgentMaster").fontWeight(.semibold)
                 Spacer()
@@ -77,6 +77,21 @@ struct WorkspaceBar: View {
         .padding(.trailing, 12)
         .frame(height: 40)
         .background(Palette.panel)
+    }
+
+    private func filesMenu(_ session: SessionController) -> some View {
+        let files = session.sessionFiles
+        let active = session.preview?.url ?? files.first { $0 == codexDocument }
+        return OpenFilesMenu(current: active, files: files.filter { $0 != active }, directory: session.directory,
+                             showPreview: session.preview == nil || session.panelHidden || session.inspectingPreview,
+                             onPreview: session.showFile)
+            .onHover { inside in
+                if inside {
+                    codexDocument = session.agentId == "codex" && session.preview == nil
+                        ? session.terminal.view.codexDocument(in: files) : nil
+                }
+            }
+            .onChange(of: session.id) { codexDocument = nil }
     }
 
     private func panelButton(_ symbol: String, active: Bool, label: String, hotkey: Hotkey?,

@@ -28,6 +28,29 @@ final class SessionController: Identifiable {
     /// Filled in on request (Summarize Session); not kept across launches.
     var summary = SummaryState.none
     var preview: FilePreview?
+    private var openedFiles: [URL] = []
+    private var linkedFiles: [URL] = []
+
+    var sessionFiles: [URL] {
+        FileActions.recentFiles(state.changes, relativeTo: directory, opened: openedFiles,
+                                linked: linkedFiles, excluding: preview?.url)
+    }
+
+    func loadDocumentLinks(codexHome: String?) async {
+        guard agentId == "codex", let id = conversationID else { return }
+        let transcript = state.transcriptPath, last = state.lastMessage, cwd = directory
+        let links = await Task.detached(priority: .userInitiated) {
+            let home = codexHome.map { URL(fileURLWithPath: $0) }
+                ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+            var replies = CodexAgent.savedReplies(id: id, transcript: transcript, home: home)
+            if let last, replies.first != last { replies.insert(last, at: 0) }
+            return replies.flatMap { TerminalFileLink.parse($0, relativeTo: cwd) }
+        }.value
+        guard !Task.isCancelled, conversationID == id else { return }
+        terminal.view.fileLinks = links
+        linkedFiles = links.map(\.url)
+    }
+
     var directory: String {
         guard let cwd = state.cwd, cwd.hasPrefix("/") else { return projectPath }
         return cwd
@@ -69,12 +92,26 @@ final class SessionController: Identifiable {
         let file = FilePreview(url: url, line: line)
         if url.hasDirectoryPath {
             FileActions.openFolder(url)
-        } else if file.opensInBrowser {
+            return
+        }
+        openedFiles.removeAll { $0.path == url.path }
+        openedFiles.insert(url, at: 0)
+        if openedFiles.count > 11 { openedFiles.removeLast() }
+        if file.opensInBrowser {
             FileActions.openInBrowser(url)
         } else {
             preview = file
             inspectingPreview = false
             panelHidden = false
+        }
+    }
+
+    func showFile(_ url: URL) {
+        if url == preview?.url {
+            inspectingPreview = false
+            panelHidden = false
+        } else {
+            previewFile(url)
         }
     }
 
@@ -95,7 +132,14 @@ final class SessionController: Identifiable {
 
     private func apply(_ events: [SessionEvent]) {
         let now = Date()
+        let previous = conversationID
         for event in events { state.apply(event, at: now) }
+        if let previous, previous != conversationID {
+            terminal.view.fileLinks = []
+            linkedFiles = []
+            openedFiles = []
+            preview = nil
+        }
         if !events.isEmpty {
             if terminal.view.workingDirectory != directory { terminal.view.workingDirectory = directory }
             onStateChange?()

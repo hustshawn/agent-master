@@ -27,9 +27,25 @@ public enum FileActions {
         return url.path.hasPrefix(prefix) ? String(url.path.dropFirst(prefix.count)) : url.path
     }
 
-    /// The changed files that still exist, the last one changed first.
-    public static func recentFiles(_ changes: [FileChange], relativeTo directory: String?, limit: Int = 10) -> [URL] {
-        Array(changes.reversed().lazy.compactMap { url(for: $0.path, relativeTo: directory) }.prefix(limit))
+    public static func recentFiles(_ changes: [FileChange], relativeTo directory: String?,
+                                   opened: [URL] = [], linked: [URL] = [], excluding current: URL? = nil,
+                                   limit: Int = 10) -> [URL] {
+        var seen = Set([current?.standardizedFileURL.path].compactMap { $0 })
+        var files: [URL] = []
+        func append(_ file: URL) {
+            guard !file.hasDirectoryPath, seen.insert(file.standardizedFileURL.path).inserted,
+                  FileManager.default.fileExists(atPath: file.path) else { return }
+            files.append(file)
+        }
+        for file in opened + linked {
+            if files.count >= limit { return files }
+            append(file)
+        }
+        for change in changes.reversed() {
+            if files.count >= limit { break }
+            if let file = url(for: change.path, relativeTo: directory) { append(file) }
+        }
+        return files
     }
 
     /// The apps that can open `url`, the default one first; empty when Launch Services knows none.
@@ -95,8 +111,7 @@ public enum FileActions {
     }
 }
 
-/// Open · Open With ▸ · Show in Finder, for a menu or a context menu. Open With needs a second app to offer;
-/// Show in Finder is always there.
+/// Actions for the file already selected in a menu, inspector or preview.
 public struct FileMenuItems: View {
     let url: URL
 
@@ -105,39 +120,55 @@ public struct FileMenuItems: View {
     }
 
     public var body: some View {
-        Button("Open Externally") { FileActions.open(url) }
-        let apps = FileActions.apps(for: url)
-        if apps.count > 1 {
-            Menu("Open With") {
-                ForEach(Array(apps.enumerated()), id: \.offset) { index, app in
-                    Button(FileActions.appName(app) + (index == 0 ? " (default)" : "")) { FileActions.open(url, with: app) }
-                }
+        Button("Open Externally", systemImage: "arrow.up.forward.app") { FileActions.open(url) }
+        Menu("Open With") {
+            let apps = FileActions.apps(for: url)
+            ForEach(Array(apps.enumerated()), id: \.offset) { index, app in
+                Button(FileActions.appName(app) + (index == 0 ? " (default)" : "")) { FileActions.open(url, with: app) }
+            }
+            if !apps.isEmpty { Divider() }
+            Button("Other…") {
+                if let app = FileActions.chooseApp(for: url) { FileActions.open(url, with: app) }
             }
         }
-        Button("Copy Path") {
+        Button("Copy Path", systemImage: "doc.on.doc") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(url.path, forType: .string)
         }
-        Button("Show in Finder") { FileActions.showInFinder(url) }
+        Button("Show in Finder", systemImage: "folder") { FileActions.showInFinder(url) }
     }
 }
 
 public struct OpenFilesMenu: View {
-    let changes: [FileChange]
-    let directory: String?
+    let current: URL?
+    let files: [URL]
+    let directory: String
+    let showPreview: Bool
     let onPreview: (URL) -> Void
 
-    public init(changes: [FileChange], directory: String, onPreview: @escaping (URL) -> Void) {
-        self.changes = changes
+    public init(current: URL?, files: [URL], directory: String, showPreview: Bool, onPreview: @escaping (URL) -> Void) {
+        self.current = current
+        self.files = files
         self.directory = directory
+        self.showPreview = showPreview
         self.onPreview = onPreview
     }
 
     public var body: some View {
         Menu {
-            Button("Preview File…") { FileActions.chooseFile(in: directory).map(onPreview) }
-                .keyboardShortcut("o")
-            let files = FileActions.recentFiles(changes, relativeTo: directory)
+            if let current {
+                Section(current.lastPathComponent) {
+                    if showPreview { Button("Show Preview", systemImage: "eye") { onPreview(current) } }
+                    FileMenuItems(url: current)
+                }
+            }
+            Button("Preview File…", systemImage: "doc.badge.plus") {
+                FileActions.chooseFile(in: current?.deletingLastPathComponent().path ?? directory).map(onPreview)
+            }
+            .keyboardShortcut("o")
+            Button("Show Project Folder", systemImage: "folder") {
+                FileActions.openFolder(URL(fileURLWithPath: directory, isDirectory: true))
+            }
             if !files.isEmpty {
                 Section("Session files") {
                     ForEach(files, id: \.self) { url in
@@ -145,18 +176,11 @@ public struct OpenFilesMenu: View {
                     }
                 }
             }
-            Divider()
-            Button("Open File Externally…") { FileActions.chooseFile(in: directory).map(FileActions.open) }
-            Button("Open File With…") {
-                guard let url = FileActions.chooseFile(in: directory), let app = FileActions.chooseApp(for: url) else { return }
-                FileActions.open(url, with: app)
-            }
-            Button("Show File in Finder…") { FileActions.chooseFile(in: directory).map(FileActions.showInFinder) }
         } label: {
             Label("Files", systemImage: "folder").labelStyle(.titleAndIcon)
                 .font(.system(size: 13, weight: .medium))
         }
         .menuStyle(.borderlessButton).fixedSize()
-        .help("Preview a file or click its path in the terminal")
+        .help(current?.path ?? "Preview a file from this session")
     }
 }

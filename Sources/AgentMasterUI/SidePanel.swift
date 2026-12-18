@@ -20,19 +20,21 @@ public struct SidePanel: View {
     let report: SummaryState
     let summarizeShortcut: Hotkey?
     let directory: String?
+    let files: [URL]
     let onPreview: (URL) -> Void
-    let onBack: (() -> Void)?
+    let current: URL?
     let onSummarize: () -> Void
 
     public init(state: SessionState, report: SummaryState = .none, summarizeShortcut: Hotkey? = nil,
-                directory: String? = nil, onPreview: @escaping (URL) -> Void,
-                onBack: (() -> Void)? = nil, onSummarize: @escaping () -> Void = {}) {
+                directory: String? = nil, files: [URL] = [], current: URL? = nil,
+                onPreview: @escaping (URL) -> Void, onSummarize: @escaping () -> Void = {}) {
         self.state = state
         self.directory = directory ?? state.cwd
+        self.files = files
         self.onPreview = onPreview
         self.report = report
         self.summarizeShortcut = summarizeShortcut
-        self.onBack = onBack
+        self.current = current
         self.onSummarize = onSummarize
     }
 
@@ -40,12 +42,7 @@ public struct SidePanel: View {
         let summary = PanelSummary(state: state)
         VStack(spacing: 0) {
             HStack {
-                if let onBack {
-                    Button(action: onBack) { Image(systemName: "chevron.left") }
-                        .buttonStyle(IconButtonStyle()).help("Return to preview")
-                        .accessibilityLabel("Return to preview")
-                }
-                Text("Inspector").font(.system(size: 14, weight: .semibold))
+                Text("Files & activity").font(.system(size: 14, weight: .semibold))
                 Spacer()
                 if report == .none {
                     Button(action: onSummarize) {
@@ -59,6 +56,45 @@ public struct SidePanel: View {
             HairLine()
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
+                    HStack {
+                        Text("Session files").font(.system(size: 13, weight: .semibold))
+                        Spacer()
+                        Button {
+                            FileActions.chooseFile(in: directory).map(onPreview)
+                        } label: { Label("Browse…", systemImage: "folder") }
+                        .buttonStyle(IconButtonStyle()).foregroundStyle(Palette.accent)
+                    }
+                    .padding(.leading, 16).padding(.trailing, 10).padding(.top, 8)
+                    if files.isEmpty && current == nil {
+                        Text("Click a file link in the terminal or choose a file to preview.")
+                            .foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
+                            .padding(.horizontal, 16).padding(.vertical, 10)
+                    } else {
+                        ForEach([current].compactMap { $0 } + files, id: \.self) { url in
+                            Button { onPreview(url) } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: FilePreview.isMarkdown(url) ? "doc.richtext" : "doc.text")
+                                        .foregroundStyle(Palette.accent)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(url.lastPathComponent).font(.system(size: 13, weight: .medium))
+                                        let parent = (FileActions.displayPath(url, relativeTo: directory) as NSString).deletingLastPathComponent
+                                        if !parent.isEmpty {
+                                            Text(parent).font(.system(size: 11)).foregroundStyle(Palette.muted)
+                                        }
+                                    }.lineLimit(1).truncationMode(.middle)
+                                    Spacer(minLength: 0)
+                                    Image(systemName: url == current ? "eye" : "chevron.right")
+                                        .font(.caption).foregroundStyle(url == current ? Palette.accent : Palette.muted)
+                                }
+                                .padding(.vertical, 6).contentShape(Rectangle())
+                            }
+                            .buttonStyle(IconButtonStyle()).help(url.path)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(url == current ? Palette.selection : .clear))
+                            .contextMenu { FileMenuItems(url: url) }
+                            .padding(.horizontal, 10)
+                        }
+                    }
+                    HairLine().padding(.top, 8)
                     if report != .none {
                         PanelSection("Summary") { SummaryPanel(summary: report, onRegenerate: onSummarize) }
                         HairLine()
@@ -77,14 +113,6 @@ public struct SidePanel: View {
                         PanelSection("Agents") {
                             AgentsPanel(subagents: state.subagents, mainActive: state.status == .running)
                         }
-                    }
-                    if summary.changesEmpty && summary.todoEmpty && summary.agentsEmpty && report == .none {
-                        VStack(spacing: 10) {
-                            Image(systemName: "doc.text.magnifyingglass").font(.title)
-                            Text("Click a file path in the terminal to preview it here.")
-                                .multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
-                        }
-                        .foregroundStyle(Palette.muted).padding(24).frame(maxWidth: .infinity)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)

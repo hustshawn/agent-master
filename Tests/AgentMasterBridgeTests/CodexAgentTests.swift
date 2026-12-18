@@ -5,6 +5,24 @@ import AgentMasterCore
 final class CodexAgentTests: XCTestCase {
     private let install = FakeInstall()
 
+    func testCodexSavedReplyLinksComeOnlyFromThisSessionsAssistantMessages() throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let day = home.appendingPathComponent("sessions/2026/12/18")
+        try FileManager.default.createDirectory(at: day, withIntermediateDirectories: true)
+        let id = UUID().uuidString.lowercased()
+        let file = day.appendingPathComponent("rollout-2026-12-18T11-00-00-\(id).jsonl")
+        let rows = """
+        {"type":"response_item","payload":{"type":"message","role":"user","content":[{"text":"[user](guess.md)"}]}}
+        {"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"text":"[打开报告](report.md)"}]}}
+        {"type":"response_item","payload":{"type":"function_call_output","output":"[tool](output.md)"}}
+        """
+        try Data(rows.utf8).write(to: file)
+        XCTAssertEqual(CodexAgent.savedReplies(id: id, transcript: nil, home: home), ["[打开报告](report.md)"])
+        XCTAssertEqual(CodexAgent.savedReplies(id: id, transcript: file.path, home: home), ["[打开报告](report.md)"])
+        XCTAssertTrue(CodexAgent.savedReplies(id: UUID().uuidString, transcript: nil, home: home).isEmpty)
+    }
+
     override func tearDown() {
         install.remove()
     }

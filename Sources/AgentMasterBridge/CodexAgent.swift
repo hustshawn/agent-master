@@ -107,6 +107,35 @@ public struct CodexAgent: AgentKind {
         FileManager.default.contents(atPath: path).map(TranscriptParser.codex) ?? []
     }
 
+    /// A resumed TUI can display links before its first SessionStart hook. Only read this
+    /// conversation's recent replies, leaving tool output and user-supplied examples out.
+    public static func savedReplies(id: String, transcript: String?, home: URL) -> [String] {
+        guard UUID(uuidString: id) != nil else { return [] }
+        let suffix = "-\(id.lowercased()).jsonl"
+        let file: URL?
+        if let transcript, transcript.hasSuffix(suffix) {
+            file = URL(fileURLWithPath: transcript)
+        } else {
+            let files = FileManager.default.enumerator(at: home.appendingPathComponent("sessions"),
+                                                        includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
+            file = files?.lazy.compactMap { $0 as? URL }.first { $0.lastPathComponent.hasSuffix(suffix) }
+        }
+        guard let file, let handle = try? FileHandle(forReadingFrom: file) else { return [] }
+        defer { try? handle.close() }
+        let limit = 4 * 1024 * 1024
+        let data: Data
+        do {
+            let size = try handle.seekToEnd()
+            try handle.seek(toOffset: size > limit ? size - UInt64(limit) : 0)
+            data = try handle.read(upToCount: limit) ?? Data()
+        } catch { return [] }
+        return data.split(separator: 10).reversed().compactMap { row in
+            guard row.contains(UInt8(ascii: "[")), row.range(of: Data("\"assistant\"".utf8)) != nil,
+                  case .assistant(let text) = TranscriptParser.codex(row).first, text.contains("[") else { return nil }
+            return text
+        }
+    }
+
     public func hooksEnabled(preferences: AgentPreferences) -> Bool {
         preferences.bool(Self.hooksOption, default: true)
     }

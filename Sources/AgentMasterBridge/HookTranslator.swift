@@ -6,6 +6,7 @@ import AgentMasterCore
 public struct HookTranslator {
     private let dialect: any HookDialect
     private var sessionId: String?
+    private var codexSideIDs: Set<String> = []
     /// The conversation a SessionStart (reported or made up below) last started.
     private var startedSessionId: String?
     private var permissionMode: String?
@@ -17,9 +18,21 @@ public struct HookTranslator {
     }
 
     public mutating func translate(_ raw: JSONValue) -> [SessionEvent] {
+        primaryHook(raw)?.events ?? []
+    }
+
+    /// Only primary-thread hooks may drive session state, turn notifications and the restore journal.
+    public mutating func primaryHook(_ raw: JSONValue) -> (payload: JSONValue, events: [SessionEvent])? {
         let payload = dialect.normalize(raw)
-        guard let event = payload["hook_event_name"]?.stringValue else { return [] }
+        guard let event = payload["hook_event_name"]?.stringValue else { return nil }
         if let id = payload["session_id"]?.stringValue, id != sessionId {
+            if dialect is CodexHookDialect {
+                if codexSideIDs.contains(id) { return nil }
+                if CodexHookDialect.isSideChat(payload, id: id) {
+                    codexSideIDs.insert(id)
+                    return nil
+                }
+            }
             if sessionId != nil { todos = [] }   // new conversation in the same process (/clear)
             sessionId = id
         }
@@ -83,7 +96,7 @@ public struct HookTranslator {
             break
         }
         events += dialect.fileChanges(in: payload).map { .fileChanged($0) }
-        return events
+        return (payload, events)
     }
 
     public func translate(statusLine payload: JSONValue) -> [SessionEvent] {

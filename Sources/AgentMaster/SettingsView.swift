@@ -23,6 +23,15 @@ struct SettingsView: View {
     @State private var patternsText = GeneralSettings.policies(.standard).dangerousBash.patterns.joined(separator: "\n")
     private let store = AgentPreferenceStore(defaults: .standard)
 
+    private func options(for agent: any AgentKind) -> [AgentOption] {
+        var options = agent.options(environment: model.capturedEnvironment ?? [:], models: model.modelCatalog[agent.id])
+        if agent is CodexAgent {
+            let activity = options.firstIndex { $0.id == CodexAgent.hooksOption } ?? options.endIndex
+            options.insert(CodexAgent.workspaceOption, at: activity)
+        }
+        return options
+    }
+
     var body: some View {
         let environment = model.capturedEnvironment ?? ProcessInfo.processInfo.environment
         SettingsScreen(
@@ -31,7 +40,7 @@ struct SettingsView: View {
                     id: agent.id, name: agent.displayName, glyph: agent.glyph,
                     location: agent.executable.locate(environment: environment).map(Self.abbreviatingHome),
                     missingHint: "Not found. Install \(agent.executable.name) or set \(agent.executable.overrideVariable).",
-                    options: agent.options(environment: model.capturedEnvironment ?? [:], models: model.modelCatalog[agent.id]))
+                    options: options(for: agent))
             },
             preferences: { preferences[$0] ?? store.preferences(for: $0) },
             isForcedOn: { agentId, optionId in
@@ -50,7 +59,7 @@ struct SettingsView: View {
                 Toggle(isOn: $restoreSessions) {
                     VStack(alignment: .leading, spacing: 3) {
                         Text("Restore sessions on launch")
-                        Text("Sessions open when AgentMaster quits come back, resuming their conversations.")
+                        Text("Reopen all tabs and resume the selected session. Other sessions start when you open them.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -135,6 +144,7 @@ struct SettingsView: View {
     }
 
     private func load() {
+        model.loadModelsIfNeeded()
         let defaults = UserDefaults.standard
         selection = model.selected?.agentId ?? AgentRegistry.defaultAgent.id
         preferences = [:]
@@ -184,7 +194,7 @@ struct SettingsView: View {
         AppAppearance.saved = model.appearance
         for (id, prefs) in preferences {
             guard let agent = AgentRegistry.agent(id: id) else { continue }
-            for option in agent.options(environment: model.capturedEnvironment ?? [:]) {
+            for option in options(for: agent) {
                 store.set(prefs.values[option.id], agentId: id, optionId: option.id)
             }
         }

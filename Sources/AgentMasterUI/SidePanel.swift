@@ -128,6 +128,9 @@ public struct SidePanel: View {
 }
 
 public enum InspectorSettings {
+    /// Half the divider's hit area is on each side of the panel boundary.
+    public static let dividerInset: CGFloat = 6
+
     /// UserDefaults key: whether the right panel is hidden. Survives relaunch.
     public static let collapsedKey = "panelCollapsed"
     /// The inspector is an on-demand review panel, so a fresh install starts collapsed (ADR 0007).

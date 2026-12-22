@@ -88,7 +88,7 @@ struct WorkspaceBar: View {
             .onHover { inside in
                 if inside {
                     codexDocument = session.agentId == "codex" && session.preview == nil
-                        ? session.terminal.view.codexDocument(in: files) : nil
+                        ? session.terminal?.view.codexDocument(in: files) : nil
                 }
             }
             .onChange(of: session.id) { codexDocument = nil }
@@ -113,7 +113,7 @@ struct WorkspaceBar: View {
         let count = CGFloat(visible.count)
         let spacing: CGFloat = 3
         let gaps = (count - 1) * spacing
-        let preferred: CGFloat = 152
+        let preferred: CGFloat = 180
         // Cap the strip at its natural width so the menus stay next to the last tab.
         return GeometryReader { geometry in
             let width = max(100, (geometry.size.width - gaps) / count)
@@ -148,7 +148,8 @@ struct WorkspaceBar: View {
                             .foregroundStyle(selected ? Palette.accent : Palette.muted)
                     }
                     Text(tabName(tab, main: main))
-                        .lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+                        .lineLimit(1).allowsTightening(true).minimumScaleFactor(0.9)
+                        .truncationMode(.middle).frame(maxWidth: .infinity, alignment: .leading)
                     if tab.state.status == .needsAttention || tab.unseen {
                         Circle().fill(tab.unseen ? Palette.accent : .orange).frame(width: 6, height: 6)
                     }
@@ -223,15 +224,22 @@ struct ForkSheet: View {
         _name = State(initialValue: "Branch \(number)")
     }
 
+    private var branchName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    private func isDuplicate(_ title: String) -> Bool {
+        title == "Main" || model.siblings(of: source).contains { $0.displayTitle == title }
+    }
+
     var body: some View {
-        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        let duplicate = model.siblings(of: source).contains { $0.displayTitle == title } || title == "Main"
+        let duplicate = isDuplicate(branchName)
         VStack(alignment: .leading, spacing: 14) {
             Label("Fork current session", systemImage: "arrow.triangle.branch").font(.title2.bold())
             if let issue = source.forkIssue {
                 Text(issue).foregroundStyle(Palette.muted).fixedSize(horizontal: false, vertical: true)
             } else {
-                Text("Continue from “\(source.displayTitle)”. Later messages stay in their own branch.")
+                Text(source.state.status == .running
+                     ? "Fork the saved history of “\(source.displayTitle)”. The original keeps running. Its pending answer won’t appear in this branch."
+                     : "Continue from “\(source.displayTitle)”. Later messages stay in their own branch.")
                     .foregroundStyle(Palette.muted).lineLimit(3)
                 Text("Branch name").fontWeight(.medium)
                 TextField("Branch name", text: $name).textFieldStyle(.roundedBorder).controlSize(.large)
@@ -251,13 +259,16 @@ struct ForkSheet: View {
                 }
                 if source.forkIssue == nil {
                     Button("Create Branch") {
+                        // Return can activate the default button before SwiftUI refreshes its label.
+                        let title = branchName
+                        guard !title.isEmpty, !isDuplicate(title) else { return }
                         Task {
                             await model.fork(source, name: title)
                             dismiss()
                         }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(title.isEmpty || duplicate)
+                    .disabled(branchName.isEmpty || duplicate)
                 }
             }.controlSize(.large)
         }

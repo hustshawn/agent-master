@@ -217,7 +217,11 @@ public final class AgentTerminalView: LocalProcessTerminalView {
             let style = cells[i].attribute
             return style.style.contains(.underline) || style.underlineStyle != .none || cells[i].width == 0
         }
-        guard cells.indices.contains(index), underlined(index) else { return nil }
+        guard cells.indices.contains(index) else { return nil }
+        let hit = cells[index].width == 0 && index > 0 ? index - 1 : index
+        if !underlined(hit) {
+            return inlineDocumentLink(in: cells, at: hit)
+        }
         var left = index, right = index
         while left > 0 && underlined(left - 1) { left -= 1 }
         while right + 1 < cells.count && underlined(right + 1) { right += 1 }
@@ -225,6 +229,28 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         let matches = Set(fileLinks.filter { $0.label == label })
         guard matches.count == 1, let match = matches.first, FileManager.default.fileExists(atPath: match.url.path) else { return nil }
         return match
+    }
+
+    // With TUI Workspace off, Codex prints "label (path)" without underlining it.
+    // Require both pieces to match a known link, even when a table repeats the same label.
+    private func inlineDocumentLink(in cells: [TerminalCellSnapshot], at index: Int) -> TerminalFileLink? {
+        let parts = cells.map { $0.width == 0 ? "" : $0.isBlank ? " " : $0.text }
+        let text = parts.joined()
+        let offset = parts[..<index].reduce(0) { $0 + $1.utf16.count }
+        for opening in text.ranges(of: " (") {
+            let prefix = text[..<opening.lowerBound]
+            guard let end = text[opening.upperBound...].firstIndex(of: ")"),
+                  offset < text[..<end].utf16.count else { continue }
+            let candidates = fileLinks.filter {
+                prefix.hasSuffix($0.label) && offset >= prefix.utf16.count - $0.label.utf16.count
+            }
+            guard !candidates.isEmpty,
+                  let target = Self.destination(String(text[opening.upperBound..<end]), relativeTo: workingDirectory),
+                  target.url.isFileURL else { continue }
+            let matches = Set(candidates.filter { $0.url.path == target.url.path && $0.line == target.line })
+            if matches.count == 1 { return matches.first }
+        }
+        return nil
     }
 
     /// A document opened inside Codex (e.g. by keyboard) has a bold tab in its top row.

@@ -87,6 +87,30 @@ final class SessionRestoreTests: XCTestCase {
         XCTAssertEqual(newer.map(\.resumeId), ["new"], "a live id (e.g. after /clear) wins over the restored one")
     }
 
+    func testUnopenedTabsKeepTheirHistoryAndGroupingWhenTheActiveSessionSaves() {
+        let taskID = UUID(), seed = UUID()
+        let saved = SessionTab(taskID: taskID, current: false, seed: seed)
+        let active = SessionTab(taskID: taskID)
+        let date = Date(timeIntervalSince1970: 60)
+        var unopened = SessionState()
+        unopened.status = .idle
+        unopened.lastActivityAt = date
+        let snapshots = [
+            OpenSessionSnapshot(agentId: "claude", projectPath: "/p", createdAt: date,
+                                state: unopened, selected: false, fallbackResumeId: "saved", title: "Later", tab: saved),
+            OpenSessionSnapshot(agentId: "claude", projectPath: "/p", createdAt: date.addingTimeInterval(1),
+                                state: state(.running, claudeId: "live"), selected: true, fallbackResumeId: nil, tab: active)
+        ]
+        let journal = OpenSessionJournal(fileURL: journalURL)
+        journal.save(RestorePlan.records(from: snapshots, agents: agents))
+        let plan = RestorePlan.make(records: journal.load(), agents: agents, directoryExists: { _ in true })
+        XCTAssertEqual(plan.map(\.resumeId), ["saved", "live"])
+        XCTAssertEqual(plan.map(\.selected), [false, true])
+        XCTAssertEqual(plan.map(\.tab), [saved, active])
+        XCTAssertEqual(plan.first?.title, "Later")
+        XCTAssertEqual(plan.first?.lastActivityAt, date)
+    }
+
     // MARK: make(records:)
 
     func testRestoreSkipsTabsClosedWithTheOldHideButton() {

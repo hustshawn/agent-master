@@ -2,6 +2,22 @@ import AppKit
 import SwiftUI
 import AgentMasterUI
 
+/// Observe the model list while the panel is open, without resetting the user's draft.
+struct NewSessionPicker: View {
+    let model: AppModel
+    let project: String?
+    let close: () -> Void
+
+    var body: some View {
+        NewSessionForm(agents: model.newSessionAgents(), initialProject: project, projects: model.recentProjects,
+                       initialAgent: model.selected?.agentId, chooseFolder: { model.chooseFolder() },
+                       onStart: { request in
+                           close()
+                           model.start(request)
+                       }, onCancel: close)
+    }
+}
+
 /// A floating, draggable panel centred on the main window that hosts the new-session form.
 @MainActor
 final class NewSessionPanel {

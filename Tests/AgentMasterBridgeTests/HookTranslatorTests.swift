@@ -3,6 +3,62 @@ import AgentMasterCore
 @testable import AgentMasterBridge
 
 final class HookTranslatorTests: XCTestCase {
+    func testCodexTemporarySideDoesNotReplaceTheRunningParentOrItsJournal() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let transcript = dir.appendingPathComponent("rollout-parent.jsonl")
+        try Data().write(to: transcript)
+        var translator = HookTranslator(dialect: CodexHookDialect())
+        var state = SessionState()
+        let now = Date()
+        func send(_ hook: JSONValue) {
+            for event in translator.translate(hook) { state.apply(event, at: now) }
+        }
+        send(["hook_event_name": "SessionStart", "session_id": "parent", "source": "startup",
+              "cwd": "/project", "transcript_path": .string(transcript.path)])
+        send(["hook_event_name": "UserPromptSubmit", "session_id": "parent", "prompt": "Main task"])
+        let running = state
+        send(["hook_event_name": "SessionStart", "session_id": "side", "source": "fork", "transcript_path": .null])
+        send(["hook_event_name": "UserPromptSubmit", "session_id": "side", "prompt": "Detour"])
+        XCTAssertNil(translator.primaryHook(["hook_event_name": "Stop", "session_id": "side",
+                                            "last_assistant_message": "Side answer"]))
+        XCTAssertEqual(state, running)
+        let snapshot = OpenSessionSnapshot(agentId: "codex", projectPath: "/project", createdAt: now,
+                                           state: state, selected: true, fallbackResumeId: nil)
+        XCTAssertEqual(RestorePlan.records(from: [snapshot], agents: [CodexAgent()]).map(\.resumeId), ["parent"])
+        send(["hook_event_name": "Stop", "session_id": "parent", "last_assistant_message": "Main answer"])
+        send(["hook_event_name": "SessionEnd", "session_id": "side", "reason": "exit"])
+        XCTAssertEqual(state.agentSessionId, "parent")
+        XCTAssertEqual(state.firstPrompt, "Main task")
+        XCTAssertEqual(state.lastMessage, "Main answer")
+        XCTAssertEqual(state.status, .idle)
+    }
+
+    func testCodexSavedSideIsRecognizedOnForkAndResumeButRegularForkIsAllowed() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("rollout-side.jsonl")
+        let line = #"{"type":"session_meta","payload":{"id":"side","thread_source":"tui_side_chat","forked_from_id":"parent"}}"#
+        try Data((line + "\n{}\n").utf8).write(to: file)
+        let regular = dir.appendingPathComponent("rollout-branch.jsonl")
+        try Data(#"{"type":"session_meta","payload":{"id":"branch","forked_from_id":"parent"}}"#.utf8).write(to: regular)
+        for source in ["fork", "resume"] {
+            var translator = HookTranslator(dialect: CodexHookDialect())
+            let start: JSONValue = ["hook_event_name": "SessionStart", "session_id": "side", "source": .string(source),
+                                    "transcript_path": .string(file.path)]
+            XCTAssertTrue(translator.translate(start).isEmpty)
+            XCTAssertTrue(translator.translate(["hook_event_name": "Stop", "session_id": "side"]).isEmpty)
+            let fork: JSONValue = ["hook_event_name": "SessionStart", "session_id": "branch", "source": "fork",
+                                   "transcript_path": .string(regular.path), "cwd": "/project"]
+            XCTAssertEqual(translator.translate(fork), [.sessionStarted(agentSessionId: "branch", cwd: "/project",
+                                                                        transcriptPath: regular.path)])
+            XCTAssertEqual(translator.translate(["hook_event_name": "SessionStart", "session_id": "next", "source": "clear"]),
+                           [.sessionStarted(agentSessionId: "next", cwd: "", transcriptPath: nil)])
+        }
+    }
+
     // MARK: Recorded sessions
 
     func testBasicSession() throws {

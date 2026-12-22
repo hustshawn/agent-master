@@ -394,6 +394,7 @@ struct SessionRow: View {
                     if !row.subtitle.isEmpty {
                         Text(row.subtitle).font(MuseFont.rowSubtitle)
                             .foregroundStyle(selected ? Palette.selectedSubtitle : Palette.muted).lineLimit(1)
+                            .help(row.subtitle)
                     }
                 }
             }

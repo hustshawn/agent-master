@@ -133,11 +133,13 @@ public final class ServerSession: @unchecked Sendable {
         }
     }
 
-    func receive(hook payload: JSONValue) {
+    func receive(hook payload: JSONValue) -> JSONValue? {
         lock.lock()
-        let events = translator.translate(payload)
+        let hook = translator.primaryHook(payload)
         lock.unlock()
-        apply(events)
+        guard let hook else { return nil }
+        apply(hook.events)
+        return hook.payload
     }
 
     func receive(statusLine payload: JSONValue) {

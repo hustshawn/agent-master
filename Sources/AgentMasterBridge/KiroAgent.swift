@@ -38,7 +38,7 @@ public struct KiroAgent: AgentKind {
     public func options(environment: [String: String]) -> [AgentOption] {
         [
             AgentOption(id: Self.modelOption, title: "Default model", kind: .choice([], allowsCustom: true),
-                        note: "The list is what kiro-cli chat --list-models gave when AgentMaster started; it is empty until you sign in to Kiro."),
+                        note: "Models come from kiro-cli chat --list-models. Sign in to Kiro to see the list."),
             AgentOption(id: Self.engineOption, title: "Agent engine", kind: .choice(
                 Self.engines.map { AgentChoice(value: $0, label: $0.uppercased()) }, allowsCustom: false),
                         note: "Following Kiro uses its chat.agentEngine setting, which is V2 until you switch."),

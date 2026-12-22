@@ -39,11 +39,12 @@ final class AppModel {
     private(set) var capturedEnvironment: [String: String]?
     /// The models each agent's CLI lists, by agent id, once asked; until then the model can only be typed.
     private(set) var modelCatalog: [String: [AgentChoice]] = [:]
+    @ObservationIgnored private var requestedModels = false
 
     @ObservationIgnored private let recents = RecentProjects(defaults: .standard)
     @ObservationIgnored private let preferenceStore = AgentPreferenceStore(defaults: .standard)
     @ObservationIgnored private let journal = OpenSessionJournal(fileURL: AppPaths.standard.openSessionsURL)
-    /// While relaunching the journal's sessions, do not overwrite it with the partial list.
+    /// Don't save a partial list while rebuilding the sidebar.
     @ObservationIgnored private var restoring = false
     @ObservationIgnored private var server: HookServer?
     @ObservationIgnored private let newSessionPanel = NewSessionPanel()
@@ -66,10 +67,6 @@ final class AppModel {
         environmentTask = Task.detached {
             LaunchEnvironment.captureLoginShell() ?? ProcessInfo.processInfo.environment
         }
-        // Decide synchronously whether to restore so that any session started before the Task
-        // runs cannot race with restoreOpenSessions and wipe the journal with an empty list.
-        let pending = GeneralSettings.restoreSessionsOnLaunch(.standard) ? journal.load() : []
-        restoring = !pending.isEmpty
         do {
             try paths.prepare()
             paths.removeAllSessionDirectories()
@@ -101,10 +98,21 @@ final class AppModel {
         } catch {
             errorMessage = "Could not start the hook server: \(error)"
         }
+        if GeneralSettings.restoreSessionsOnLaunch(.standard) {
+            restoreOpenSessions(journal.load())
+        }
+        Task { _ = await environment() }
+    }
+
+    /// Listing models invokes Codex and Kiro. The terminal doesn't need either list to resume.
+    func loadModelsIfNeeded() {
+        guard !requestedModels else { return }
+        requestedModels = true
         Task {
             let environment = await environment()
-            await restoreOpenSessions(pending)
-            modelCatalog = await Task.detached { AgentRegistry.modelCatalog(environment: environment) }.value
+            modelCatalog = await Task.detached(priority: .utility) {
+                AgentRegistry.modelCatalog(environment: environment)
+            }.value
         }
     }
 
@@ -130,8 +138,12 @@ final class AppModel {
                 members.contains(where: { $0.state.status == .running }) ? .running : current.state.status
             let failed = status == .ended &&
                 (current.state.exitCode.map { $0 != 0 } ?? (current.state.endReason == "process_exit"))
-            let detail = members.count > 1 ? "\(members.count) tabs" :
-                SessionSubtitle.text(for: root.state)
+            let detail: String
+            if members.count > 1 {
+                detail = current === root ? "\(members.count) tabs" : "\(current.displayTitle) · \(members.count) tabs"
+            } else {
+                detail = root.terminal == nil ? "Saved" : SessionSubtitle.text(for: root.state)
+            }
             return SessionRowModel(id: root.id, projectPath: root.projectPath, title: root.displayTitle,
                                    subtitle: "\(root.agent.displayName) · \(detail)", status: status,
                                    lastActivityAt: members.map { $0.state.lastActivityAt ?? $0.createdAt }.max() ?? root.createdAt,
@@ -186,12 +198,14 @@ final class AppModel {
         do {
             let result = try await Task.detached(priority: .userInitiated) {
                 try SessionFork.prepare(agentID: agent.id, sourceID: source, transcript: transcript,
-                                        directory: directory, paths: paths, environment: base)
+                                        directory: directory, paths: paths, environment: base, name: name)
             }.value
             let tab = SessionTab(taskID: session.tab.taskID, seed: result.seed)
             if await startSession(in: directory, agent: agent, resumeId: result.id, title: name,
                                   tab: tab, inherited: session.preferences) == nil {
                 if let seed = result.seed { SessionFork.discardSnapshot(paths: paths, child: result.id, seed: seed) }
+            } else if result.nameSyncFailed {
+                errorMessage = "The branch was created. Its name was saved in AgentMaster, but Codex couldn’t update its own title."
             }
         } catch {
             errorMessage = error.localizedDescription
@@ -285,14 +299,8 @@ final class AppModel {
 
     /// Every ＋: the floating new-session panel, for `project` or (nil) any recent project.
     func showNewSession(project: String?) {
-        newSessionPanel.show(NewSessionForm(
-            agents: newSessionAgents(), initialProject: project, projects: recentProjects, initialAgent: selected?.agentId,
-            chooseFolder: { [weak self] in self?.chooseFolder() },
-            onStart: { [weak self] request in
-                self?.newSessionPanel.close()
-                self?.start(request)
-            },
-            onCancel: { [weak self] in self?.newSessionPanel.close() }))
+        loadModelsIfNeeded()
+        newSessionPanel.show(NewSessionPicker(model: self, project: project, close: newSessionPanel.close))
     }
 
     func start(_ request: NewSessionRequest) {
@@ -304,37 +312,54 @@ final class AppModel {
     @discardableResult
     func startSession(in projectPath: String, agent: any AgentKind = AgentRegistry.defaultAgent,
                       resumeId: String? = nil, title: String? = nil, model: String? = nil,
-                      lastActivityAt: Date? = nil, tab: SessionTab = SessionTab(),
-                      inherited: AgentPreferences? = nil) async -> String? {
+                      tab: SessionTab = SessionTab(), inherited: AgentPreferences? = nil) async -> String? {
         do {
             let base = await environment()
-            let id = UUID().uuidString
-            // Before the agent starts, so its first hook already finds which agent it is.
             var preferences = inherited ?? preferenceStore.preferences(for: agent.id)
             if let model { preferences.values[AgentOption.modelId] = model }
-            let launch = try agent.launch(AgentLaunchRequest(
-                sessionId: id, preferences: preferences,
-                environment: base, paths: paths, resumeId: resumeId, projectPath: projectPath, forkSeed: tab.seed))
-            sessionAgents[id] = agent
-            let session = SessionController(
-                id: id, agent: agent, projectPath: projectPath, resumeHint: resumeId, lastActivityAt: lastActivityAt,
-                launch: TerminalLaunch(executable: launch.executable, args: launch.args,
-                                       environment: launch.environment, currentDirectory: projectPath),
-                tab: tab, preferences: preferences)
+            let session = SessionController(agent: agent, projectPath: projectPath, resumeHint: resumeId,
+                                            tab: tab, preferences: preferences)
             session.customName = title
-            session.onStateChange = { [weak self, weak session] in
-                guard let self, let session else { return }
-                self.sessionChanged(session)
-            }
+            try launch(session, environment: base)
             sessions.append(session)
-            if !restoring || resumeId == nil { select(id) }
+            select(session.id)
             recents.record(projectPath)
             recentProjects = recents.paths
-            return id
+            return session.id
         } catch {
             errorMessage = error.localizedDescription
             return nil
         }
+    }
+
+    /// SwiftUI cancels the loading view when the user switches tabs or opens Overview.
+    func resumeIfNeeded(_ session: SessionController) async {
+        let base = await environment()
+        guard !Task.isCancelled, selected === session, !overviewShowing, session.terminal == nil else { return }
+        do {
+            try launch(session, environment: base)
+        } catch {
+            session.resumeError = error.localizedDescription
+        }
+    }
+
+    private func launch(_ session: SessionController, environment: [String: String]) throws {
+        let agent = session.agent
+        let launch = try agent.launch(AgentLaunchRequest(
+            sessionId: session.id, preferences: session.preferences, environment: environment, paths: paths,
+            resumeId: session.resumeHint, projectPath: session.projectPath, forkSeed: session.tab.seed,
+            forkName: session.tab.seed == nil ? nil : session.customName))
+        // A saved tab or fork can carry preferences from before the last Settings change.
+        let workspace = agent is CodexAgent
+            ? CodexAgent.workspaceArguments(preferences: preferenceStore.preferences(for: agent.id)) : []
+        // Before the agent starts, so its first hook already finds which agent it is.
+        sessionAgents[session.id] = agent
+        session.onStateChange = { [weak self, weak session] in
+            guard let self, let session else { return }
+            self.sessionChanged(session)
+        }
+        session.start(TerminalLaunch(executable: launch.executable, args: workspace + launch.args,
+                                     environment: launch.environment, currentDirectory: session.projectPath))
     }
 
     /// A blank name clears the custom title, so the row falls back to the first prompt.
@@ -374,7 +399,7 @@ final class AppModel {
         guard !overviewShowing, let session = selected else { return }
         if session.preview != nil {
             session.panelHidden.toggle()
-            if session.panelHidden { session.terminal.view.window?.makeFirstResponder(session.terminal.view) }
+            if session.panelHidden, let view = session.terminal?.view { view.window?.makeFirstResponder(view) }
             return
         }
         let visible = !session.panelHidden && !collapsed
@@ -422,7 +447,7 @@ final class AppModel {
             SessionFork.discardSnapshot(paths: paths, child: child, seed: seed)
         }
         persistOpenSessions()
-        session.terminal.terminate()
+        session.terminal?.terminate()
         sessionAgents[id] = nil
         requests.expire(sessionId: id, reason: "session closed")
         notifications.remove(id: "needs-\(id)")
@@ -439,7 +464,7 @@ final class AppModel {
         requests.expireAll(reason: "AgentMaster quit")
         server?.stop()
         server = nil
-        sessions.forEach { $0.terminal.terminate() }
+        sessions.forEach { $0.terminal?.terminate() }
     }
 
     private func persistOpenSessions() {
@@ -451,37 +476,28 @@ final class AppModel {
         }, agents: AgentRegistry.all))
     }
 
-    private func restoreOpenSessions(_ records: [OpenSessionRecord]) async {
+    private func restoreOpenSessions(_ records: [OpenSessionRecord]) {
         let plan = RestorePlan.make(records: records, agents: AgentRegistry.all) { path in
             var isDirectory: ObjCBool = false
             return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) && isDirectory.boolValue
         }
-        guard !plan.isEmpty else {
-            restoring = false
-            return
+        guard !plan.isEmpty else { return }
+        restoring = true
+        var selected: String?
+        var defaults: [String: AgentPreferences] = [:]
+        sessions = plan.compactMap { record in
+            guard let agent = AgentRegistry.agent(id: record.agentId) else { return nil }
+            let preferences = defaults[agent.id] ?? preferenceStore.preferences(for: agent.id)
+            defaults[agent.id] = preferences
+            let session = SessionController(agent: agent, projectPath: record.projectPath, resumeHint: record.resumeId,
+                                            createdAt: record.createdAt, lastActivityAt: record.lastActivityAt,
+                                            tab: record.tab ?? SessionTab(), preferences: preferences)
+            session.customName = record.title
+            if record.selected { selected = session.id }
+            return session
         }
-        var restoredIds: Set<String> = []
-        var restoredSelected: String?
-        for record in plan {
-            guard let agent = AgentRegistry.agent(id: record.agentId),
-                  let id = await startSession(in: record.projectPath, agent: agent, resumeId: record.resumeId,
-                                              title: record.title, lastActivityAt: record.lastActivityAt ?? record.createdAt,
-                                              tab: record.tab ?? SessionTab())
-            else { continue }
-            restoredIds.insert(id)
-            if record.selected { restoredSelected = id }
-        }
-        // F6: if every startSession failed (e.g. claude not on PATH), leave the journal intact.
-        guard !restoredIds.isEmpty else {
-            restoring = false
-            return
-        }
-        // F1: only override the selection if the user has not picked a different session during restore.
-        if selectedId == nil || restoredIds.contains(selectedId ?? "") {
-            select(restoredSelected ?? sessions.first?.id)
-        }
+        select(selected ?? sessions.first?.id)
         restoring = false
-        persistOpenSessions()
     }
 
     private func environment() async -> [String: String] {
@@ -496,15 +512,14 @@ final class AppModel {
         switch message.kind {
         case .statusline: session.receive(statusLine: message.payload)
         case .event, .request:
-            session.receive(hook: message.payload)
-            let payload = AgentRegistry.agent(id: session.agentId)?.hookDialect.normalize(message.payload)
-            let event = payload?["hook_event_name"]?.stringValue
+            guard let payload = session.receive(hook: message.payload) else { return }
+            let event = payload["hook_event_name"]?.stringValue
             let needsYouId = "needs-\(session.id)"
             // An approval or a question is answered in the terminal (see `requests`); only tell the user.
-            if event == "PermissionRequest" || (event == "PreToolUse" && payload?["tool_name"]?.stringValue == "AskUserQuestion") {
-                let input = payload?["tool_input"] ?? .null
+            if event == "PermissionRequest" || (event == "PreToolUse" && payload["tool_name"]?.stringValue == "AskUserQuestion") {
+                let input = payload["tool_input"] ?? .null
                 let body = event == "PermissionRequest"
-                    ? ToolClassifier.kind(name: payload?["tool_name"]?.stringValue ?? "tool", input: input).title
+                    ? ToolClassifier.kind(name: payload["tool_name"]?.stringValue ?? "tool", input: input).title
                     : input["questions"]?[0]?["question"]?.stringValue ?? "The agent has a question."
                 notifyNeedsYou(id: needsYouId, heading: event == "PermissionRequest" ? "Approval needed" : "Question",
                                body: body, session: session)
@@ -575,7 +590,7 @@ final class AppModel {
     func answer(_ requestId: String, _ decision: RemoteDecision, forSession: Bool = false) {
         let sessionId = pendingRequests.first { $0.id == requestId }?.sessionId
         _ = try? requests.answer(requestId, decision: decision, forSession: forSession)
-        guard let view = sessions.first(where: { $0.id == sessionId })?.terminal.view else { return }
+        guard let view = sessions.first(where: { $0.id == sessionId })?.terminal?.view else { return }
         DispatchQueue.main.async { view.window?.makeFirstResponder(view) }
     }
 

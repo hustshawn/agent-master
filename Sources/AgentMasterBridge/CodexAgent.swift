@@ -10,6 +10,16 @@ public struct CodexAgent: AgentKind {
     public static let sandboxOption = "sandbox"
     public static let approvalOption = "approval"
     public static let hooksOption = "hooks"
+    /// Only the Mac app has a native document pane alongside the CLI.
+    public static let workspaceOption = AgentOption(
+        id: "disableTUIWorkspace", title: "Disable TUI Workspace", kind: .toggle(default: true),
+        note: "Use AgentMaster’s preview without Codex’s own side panels. Codex runs without its shared background server while this is on.")
+
+    public static func workspaceArguments(preferences: AgentPreferences) -> [String] {
+        // A shared daemon with Workspace enabled would prompt to restart and change other clients.
+        preferences.bool(workspaceOption.id, default: true) ? ["--no-daemon", "--disable", "tui_workspace"] : []
+    }
+
     /// The values `codex --sandbox` accepts.
     public static let sandboxModes = ["read-only", "workspace-write", "danger-full-access"]
     /// The values `codex --ask-for-approval` accepts (0.154 rejects `untrusted` and `on-failure`).
@@ -200,6 +210,22 @@ public struct CodexAgent: AgentKind {
 /// - 0.158 has its own `apply_patch` tool whose input is the bare patch, with a PostToolUse once it applied.
 public struct CodexHookDialect: HookDialect {
     public init() {}
+
+    /// Temporary /side threads fork without a transcript. Saved side chats have a
+    /// distinct thread_source in their rollout. A normal Codex fork also says "fork".
+    static func isSideChat(_ payload: JSONValue, id: String) -> Bool {
+        guard let path = payload["transcript_path"]?.stringValue, !path.isEmpty else {
+            return payload["hook_event_name"]?.stringValue == "SessionStart" && payload["source"]?.stringValue == "fork"
+        }
+        guard path.hasSuffix("-\(id).jsonl"),
+              (try? FileManager.default.attributesOfItem(atPath: path)[.type] as? FileAttributeType) == .typeRegular,
+              let file = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) else { return false }
+        defer { try? file.close() }
+        guard let chunk = try? file.read(upToCount: 256 * 1024),
+              let meta = try? JSONValue.parse(chunk.prefix { $0 != 10 }),
+              meta["type"]?.stringValue == "session_meta", meta["payload"]?["id"]?.stringValue == id else { return false }
+        return meta["payload"]?["thread_source"]?.stringValue == "tui_side_chat"
+    }
 
     public func fileChanges(in payload: JSONValue) -> [FileChange] {
         guard let command = payload["tool_input"]?["command"]?.stringValue else { return [] }

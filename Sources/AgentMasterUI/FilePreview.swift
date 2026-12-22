@@ -147,12 +147,16 @@ public struct FilePreviewPanel: View {
                     if source.text.isEmpty {
                         EmptyHint("This file is empty")
                     } else if rendered, let html = source.markdownHTML {
+                        // WebKit and native document views set their own cursors inside their bounds.
                         MarkdownPreview(html: html, url: preview.url)
+                            .padding(.leading, InspectorSettings.dividerInset).background(.white)
                     } else {
                         SourceView(source: source, line: preview.line)
+                            .padding(.leading, InspectorSettings.dividerInset)
                     }
                 case .document:
                     DocumentView(url: preview.url)
+                        .padding(.leading, InspectorSettings.dividerInset)
                 case .unavailable(let reason):
                     VStack(spacing: 12) {
                         Image(systemName: "doc.badge.ellipsis").font(.title)

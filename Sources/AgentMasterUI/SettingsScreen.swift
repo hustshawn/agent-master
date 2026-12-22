@@ -154,6 +154,7 @@ public struct SettingsScreen<General: View, Policies: View, Shortcuts: View>: Vi
     private func optionGroups(_ agent: SettingsAgentPage) -> [(title: String, options: [AgentOption])] {
         func title(_ id: String) -> String {
             switch id {
+            case "disableTUIWorkspace": return "Terminal"
             case "model", "effort", "serviceTier", "engine": return agent.id == "kiro" ? "Model and engine" : "Model and reasoning"
             case "approval", "sandbox": return "Execution and approvals"
             case "hooks": return "Session activity"

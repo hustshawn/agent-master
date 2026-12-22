@@ -9,7 +9,8 @@ struct MainWindow: View {
     @AppStorage("sidebarCollapsed") private var sidebarCollapsed = false
     @AppStorage("previewWidth") private var previewWidth = 470.0
     @AppStorage("inspectorWidth") private var inspectorWidth = 350.0
-    @GestureState private var panelDrag: CGFloat = 0
+    @GestureState private var panelDrag: CGFloat?
+    @State private var hoveringPanelDivider = false
     @AppStorage("sidebarWidth") private var sidebarWidth = 270.0
     @GestureState private var dragWidth: CGFloat = 0
     @AppStorage(InspectorSettings.collapsedKey) private var inspectorCollapsed = InspectorSettings.collapsedByDefault
@@ -51,13 +52,18 @@ struct MainWindow: View {
                             if panel {
                                 let size = session.preview == nil ? $inspectorWidth : $previewWidth
                                 let limit = max(280, geometry.size.width - 300)
+                                let visibleWidth = min(limit, max(280, size.wrappedValue))
                                 rightPanel(session)
-                                    .frame(width: min(limit, max(280, size.wrappedValue - panelDrag)))
+                                    .frame(width: min(limit, max(280, visibleWidth - (panelDrag ?? 0))))
                                     .overlay(alignment: .leading) {
-                                        resizeHandle(alignment: .leading)
-                                            .gesture(DragGesture(coordinateSpace: .global)
+                                        resizeHandle(width: 2 * InspectorSettings.dividerInset, alignment: .center,
+                                                     active: hoveringPanelDivider || panelDrag != nil)
+                                            .onHover { hoveringPanelDivider = $0 }
+                                            .onDisappear { hoveringPanelDivider = false }
+                                            .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                                                 .updating($panelDrag) { value, delta, _ in delta = value.translation.width }
-                                                .onEnded { size.wrappedValue = min(limit, max(280, size.wrappedValue - $0.translation.width)) })
+                                                .onEnded { size.wrappedValue = min(limit, max(280, visibleWidth - $0.translation.width)) })
+                                            .offset(x: -InspectorSettings.dividerInset)
                                     }
                             }
                         } else {
@@ -100,7 +106,7 @@ struct MainWindow: View {
                        onShowOverview: { model.showingOverview = true }, onCycleTab: model.cycleTab)
             .frame(width: width)
             .overlay(alignment: .trailing) {
-                resizeHandle(alignment: .trailing)
+                resizeHandle(width: 7, alignment: .trailing)
                     .gesture(DragGesture(coordinateSpace: .global)
                         .updating($dragWidth) { value, distance, _ in distance = value.translation.width }
                         .onEnded { sidebarWidth = min(360, max(200, sidebarWidth + $0.translation.width)) })
@@ -110,45 +116,78 @@ struct MainWindow: View {
             .allowsHitTesting(!sidebarCollapsed).accessibilityHidden(sidebarCollapsed)
     }
 
-    private func resizeHandle(alignment: Alignment) -> some View {
-        Rectangle().fill(Palette.rule).frame(width: 1).frame(width: 7, alignment: alignment)
+    @ViewBuilder private func resizeHandle(width: CGFloat, alignment: Alignment, active: Bool = false) -> some View {
+        let handle = Rectangle()
+            .fill(active ? Palette.accent : Palette.rule)
+            .frame(width: active ? 3 : 1)
+            .frame(width: width, alignment: alignment)
             .contentShape(Rectangle())
-            .onHover { inside in
+        if #available(macOS 15, *) {
+            handle.pointerStyle(.columnResize)
+        } else {
+            handle.onHover { inside in
                 if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
             }
+        }
     }
 
     private func terminal(_ session: SessionController) -> some View {
         let tabs = model.siblings(of: session)
         return VStack(spacing: 0) {
-            if tabs.count > 1 {
+            if tabs.count > 1, let root = tabs.first {
                 HStack(spacing: 10) {
-                    Text(session.projectName).foregroundStyle(Palette.muted).help(session.projectPath)
-                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(Palette.muted)
-                    Text(tabs.first?.displayTitle ?? session.displayTitle).fontWeight(.semibold)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(spacing: 10) {
+                            Text(session.projectName).help(session.projectPath)
+                            Image(systemName: "chevron.right").font(.caption2)
+                            if session !== root {
+                                Text(root.displayTitle)
+                                Image(systemName: "chevron.right").font(.caption2)
+                            }
+                            Text(session.displayTitle).fontWeight(.semibold).foregroundStyle(Palette.text)
+                        }
+                        .foregroundStyle(Palette.muted).fixedSize()
+                        Text(session.displayTitle).fontWeight(.semibold).lineLimit(2).truncationMode(.middle)
+                    }
+                    .help(session.displayTitle)
                     Spacer(minLength: 0)
                     toolbar.actions(session)
                 }
                 .lineLimit(1).padding(.horizontal, 16).frame(height: 49)
                 HairLine()
             }
-            TerminalHost(session: session.terminal)
-                .task(id: session.state.lastActivityAt) {
-                    await session.loadDocumentLinks(codexHome: model.capturedEnvironment?["CODEX_HOME"])
-                }
-                .id(session.id)
-                .padding(EdgeInsets(top: 8, leading: 14, bottom: 10, trailing: 0))
-                .overlay(alignment: .bottom) {
-                    if let card = model.decisionCard(for: session.id) {
-                        DecisionOverlay(card: card, onAllow: { model.answer(card.id, .allow) },
-                                        onAllowForSession: { model.answer(card.id, .allow, forSession: true) },
-                                        onDeny: { model.answer(card.id, .deny(message: $0.isEmpty ? "The user denied this." : $0,
-                                                                               interrupt: false)) },
-                                        onAnswer: { model.answer(card.id, .answer($0)) },
-                                        onTerminal: { model.answer(card.id, .handBack) })
-                            .id(card.id)
+            Group {
+                if let terminal = session.terminal {
+                    TerminalHost(session: terminal)
+                        .task(id: session.state.lastActivityAt) {
+                            await session.loadDocumentLinks(codexHome: model.capturedEnvironment?["CODEX_HOME"])
+                        }
+                } else if let error = session.resumeError {
+                    VStack(spacing: 12) {
+                        Text("Couldn’t resume session").font(.headline)
+                        Text(error).foregroundStyle(Palette.muted).multilineTextAlignment(.center)
+                        Button("Retry") { session.resumeError = nil }
                     }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ProgressView("Resuming session…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .task { await model.resumeIfNeeded(session) }
                 }
+            }
+            .id(session.id)
+            .padding(EdgeInsets(top: 8, leading: 14, bottom: 10, trailing: 0))
+            .overlay(alignment: .bottom) {
+                if let card = model.decisionCard(for: session.id) {
+                    DecisionOverlay(card: card, onAllow: { model.answer(card.id, .allow) },
+                                    onAllowForSession: { model.answer(card.id, .allow, forSession: true) },
+                                    onDeny: { model.answer(card.id, .deny(message: $0.isEmpty ? "The user denied this." : $0,
+                                                                           interrupt: false)) },
+                                    onAnswer: { model.answer(card.id, .answer($0)) },
+                                    onTerminal: { model.answer(card.id, .handBack) })
+                        .id(card.id)
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Palette.bg)

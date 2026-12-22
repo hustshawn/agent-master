@@ -26,8 +26,9 @@ final class SessionForkTests: XCTestCase {
         let launch = try ClaudeCodeAgent().launch(AgentLaunchRequest(
             sessionId: "app-child", preferences: AgentPreferences(),
             environment: ["AGENTMASTER_CLAUDE_PATH": try install.executable("claude")],
-            paths: paths, resumeId: fork.id, forkSeed: seed))
-        XCTAssertTrue(launch.args.suffix(5).elementsEqual(["--resume", source.path, "--fork-session", "--session-id", fork.id]))
+            paths: paths, resumeId: fork.id, forkSeed: seed, forkName: "Case prep · 复习"))
+        XCTAssertTrue(launch.args.suffix(7).elementsEqual(["--resume", source.path, "--fork-session", "--session-id", fork.id,
+                                                         "--name", "Case prep · 复习"]))
         XCTAssertFalse(launch.args.contains(parent))
         XCTAssertEqual(launch.environment["AGENTMASTER_SESSION_ID"], "app-child")
         SessionFork.discardSnapshot(paths: paths, child: fork.id, seed: seed)
@@ -38,6 +39,7 @@ final class SessionForkTests: XCTestCase {
     func testCodexRequestsAnIndependentThreadAndLaunchesItByID() throws {
         let paths = try install.paths()
         let child = UUID().uuidString.lowercased()
+        let name = "Concept Clarify · 客户演示 \"第二版\""
         let cli = try install.executable("codex")
         try """
         #!/bin/sh
@@ -49,11 +51,19 @@ final class SessionForkTests: XCTestCase {
         printf '%s' "$request" > fork-request.json
         echo '{"method":"thread/started","params":{}}'
         echo '{"id":2,"result":{"thread":{"id":"\(child)","forkedFromId":"\(parent)"}}}'
+        read -r rename
+        printf '%s' "$rename" > name-request.json
+        echo '{"id":3,"result":{}}'
         """.write(toFile: cli, atomically: false, encoding: .utf8)
         let environment = ["AGENTMASTER_CODEX_PATH": cli]
         let fork = try SessionFork.prepare(agentID: "codex", sourceID: parent, transcript: nil,
-                                           directory: root.path, paths: paths, environment: environment)
+                                           directory: root.path, paths: paths, environment: environment, name: name)
         XCTAssertEqual(fork.id, child)
+        XCTAssertFalse(fork.nameSyncFailed)
+        let rename = try Data(contentsOf: root.appendingPathComponent("name-request.json"))
+        let update = try XCTUnwrap(JSONSerialization.jsonObject(with: rename) as? [String: Any])
+        XCTAssertEqual(update["method"] as? String, "thread/name/set")
+        XCTAssertEqual(update["params"] as? [String: String], ["threadId": child, "name": name])
         let request = try Data(contentsOf: root.appendingPathComponent("fork-request.json"))
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
         XCTAssertEqual(json["method"] as? String, "thread/fork")
@@ -63,6 +73,26 @@ final class SessionForkTests: XCTestCase {
                                                                  environment: environment, paths: paths, resumeId: fork.id))
         XCTAssertEqual(Array(launch.args.prefix(2)), ["resume", child])
         XCTAssertFalse(launch.args.contains(parent))
+    }
+
+    func testCodexKeepsTheChildIfTheCLIRejectsItsName() throws {
+        let child = UUID().uuidString.lowercased()
+        let cli = try install.executable("codex")
+        try """
+        #!/bin/sh
+        read -r init
+        echo '{"id":1,"result":{}}'
+        read -r ready
+        read -r request
+        echo '{"id":2,"result":{"thread":{"id":"\(child)"}}}'
+        read -r rename
+        echo '{"id":3,"error":{"message":"Unknown method"}}'
+        """.write(toFile: cli, atomically: false, encoding: .utf8)
+        let fork = try SessionFork.prepare(agentID: "codex", sourceID: parent, transcript: nil,
+                                           directory: root.path, paths: try install.paths(),
+                                           environment: ["AGENTMASTER_CODEX_PATH": cli], name: "New branch")
+        XCTAssertEqual(fork.id, child)
+        XCTAssertTrue(fork.nameSyncFailed)
     }
 
     func testUnsupportedAgentsAndInvalidIDsCannotFork() throws {

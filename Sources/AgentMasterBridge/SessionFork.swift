@@ -4,6 +4,7 @@ import Foundation
 public struct SessionFork: Sendable {
     public let id: String
     public let seed: UUID?
+    public private(set) var nameSyncFailed = false
 
     public enum Failure: LocalizedError {
         case missingHistory, unsupported, codex(String)
@@ -18,7 +19,7 @@ public struct SessionFork: Sendable {
     }
 
     public static func prepare(agentID: String, sourceID: String, transcript: String?, directory: String,
-                               paths: AppPaths, environment: [String: String]) throws -> SessionFork {
+                               paths: AppPaths, environment: [String: String], name: String? = nil) throws -> SessionFork {
         guard ["claude", "codex"].contains(agentID) else { throw Failure.unsupported }
         guard let source = UUID(uuidString: sourceID) else { throw Failure.missingHistory }
         if agentID == "claude" {
@@ -33,8 +34,7 @@ public struct SessionFork: Sendable {
             try fm.copyItem(atPath: transcript, toPath: url.path)
             return SessionFork(id: child, seed: source)
         }
-        let id = try forkCodex(source: sourceID, directory: directory, environment: environment)
-        return SessionFork(id: id, seed: nil)
+        return try forkCodex(source: sourceID, directory: directory, environment: environment, name: name)
     }
 
     static func snapshot(paths: AppPaths, child: String, seed: UUID) throws -> URL {
@@ -51,7 +51,7 @@ public struct SessionFork: Sendable {
 
     // A separate app-server process can fork an open thread. Wait for it to release the
     // child before starting the TUI, so the new ID is resumable even before its first prompt.
-    private static func forkCodex(source: String, directory: String, environment: [String: String]) throws -> String {
+    private static func forkCodex(source: String, directory: String, environment: [String: String], name: String?) throws -> SessionFork {
         let agent = CodexAgent()
         guard let binary = agent.executable.locate(environment: environment) else {
             throw AgentLaunchError.notFound(agent: agent.displayName, executable: agent.executable)
@@ -106,6 +106,17 @@ public struct SessionFork: Sendable {
               UUID(uuidString: id) != nil, id.lowercased() != source.lowercased() else {
             throw Failure.codex("The server did not return a new conversation ID.")
         }
-        return id
+        var fork = SessionFork(id: id, seed: nil)
+        if let name, !name.isEmpty {
+            // Codex inherits the parent title. Rename only the verified child before resuming it.
+            do {
+                try send(["id": 3, "method": "thread/name/set", "params": ["threadId": id, "name": name]])
+                _ = try receive(3)
+            } catch {
+                // The child already exists. Keep it usable even on CLIs without thread/name/set.
+                fork.nameSyncFailed = true
+            }
+        }
+        return fork
     }
 }

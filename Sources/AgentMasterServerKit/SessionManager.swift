@@ -450,10 +450,11 @@ public final class SessionManager: @unchecked Sendable {
         case .statusline:
             session.receive(statusLine: message.payload)
             policyBook.observe(statusLine: message.payload, sessionId: session.id)
-        case .event, .request: session.receive(hook: message.payload)
+            return
+        case .event, .request: break
         }
+        guard let payload = session.receive(hook: message.payload) else { return }
         // No request outlives its turn: a hook still waiting then was cancelled, or answered in the terminal.
-        let payload = session.agent.hookDialect.normalize(message.payload)
         switch payload["hook_event_name"]?.stringValue {
         case "UserPromptSubmit":
             requests.expire(sessionId: session.id, reason: "answered in the terminal")

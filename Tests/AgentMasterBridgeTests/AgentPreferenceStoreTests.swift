@@ -18,6 +18,22 @@ final class AgentPreferenceStoreTests: XCTestCase {
         XCTAssertEqual(AgentPreferenceStore.key(agentId: "claude", optionId: "model"), "agents.claude.model")
     }
 
+    func testCodexWorkspaceFollowsTheSavedMacToggleAndResetsToDisabled() {
+        let store = AgentPreferenceStore(defaults: defaults)
+        let option = CodexAgent.workspaceOption
+        XCTAssertEqual(option.kind, .toggle(default: true))
+        func flags() -> [String] {
+            CodexAgent.workspaceArguments(preferences: store.preferences(for: "codex"))
+        }
+        XCTAssertEqual(flags(), ["--no-daemon", "--disable", "tui_workspace"])
+        store.set("false", agentId: "codex", optionId: option.id)
+        XCTAssertEqual(flags(), [])
+        store.set("true", agentId: "codex", optionId: option.id)
+        XCTAssertEqual(flags(), ["--no-daemon", "--disable", "tui_workspace"])
+        store.set(nil, agentId: "codex", optionId: option.id)
+        XCTAssertEqual(flags(), ["--no-daemon", "--disable", "tui_workspace"])
+    }
+
     func testValuesAreStoredPerAgent() {
         let store = AgentPreferenceStore(defaults: defaults)
         store.set("opus", agentId: "claude", optionId: "model")

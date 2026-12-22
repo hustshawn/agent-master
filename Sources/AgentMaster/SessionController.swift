@@ -5,7 +5,7 @@ import AgentMasterBridge
 import AgentMasterUI
 import TerminalKit
 
-/// One AgentMaster session: one PTY running an agent, its translator and its reduced state.
+/// Restored sessions keep their sidebar and tab state without a PTY until first shown.
 @MainActor
 @Observable
 final class SessionController: Identifiable {
@@ -19,7 +19,7 @@ final class SessionController: Identifiable {
     /// The id this session was resumed with; kept in the journal until SessionStart reports the live one.
     let resumeHint: String?
     @ObservationIgnored var onStateChange: (() -> Void)?
-    let createdAt = Date()
+    let createdAt: Date
     private(set) var state = SessionState()
     /// Set by the user (Rename…), by the AI title after the first turn, or carried over from the journal when restored.
     var customName: String?
@@ -37,7 +37,7 @@ final class SessionController: Identifiable {
     }
 
     func loadDocumentLinks(codexHome: String?) async {
-        guard agentId == "codex", let id = conversationID else { return }
+        guard let terminal, agentId == "codex", let id = conversationID else { return }
         let transcript = state.transcriptPath, last = state.lastMessage, cwd = directory
         let links = await Task.detached(priority: .userInitiated) {
             let home = codexHome.map { URL(fileURLWithPath: $0) }
@@ -62,24 +62,32 @@ final class SessionController: Identifiable {
     var item: BoardItem?
     /// Board cards the user marked "Got it" (their keys); the card comes back when its task changes.
     var dismissed: Set<String> = []
-    @ObservationIgnored let terminal: TerminalSession
+    private(set) var terminal: TerminalSession?
+    var resumeError: String?
     @ObservationIgnored private var translator: HookTranslator
 
     /// `lastActivityAt` keeps a restored session's place in the sidebar.
-    init(id: String, agent: any AgentKind, projectPath: String, resumeHint: String? = nil, lastActivityAt: Date? = nil,
-         launch: TerminalLaunch, tab: SessionTab = SessionTab(), preferences: AgentPreferences = AgentPreferences()) {
-        self.id = id
+    init(agent: any AgentKind, projectPath: String, resumeHint: String?, createdAt: Date = Date(),
+         lastActivityAt: Date? = nil, tab: SessionTab, preferences: AgentPreferences) {
+        self.id = UUID().uuidString
         self.agentId = agent.id
+        self.createdAt = createdAt
         translator = HookTranslator(dialect: agent.hookDialect)
         self.projectPath = projectPath
         self.resumeHint = resumeHint
         self.tab = tab
         self.preferences = preferences
-        terminal = TerminalSession(launch: launch)
+        state.lastActivityAt = lastActivityAt
+        state.status = .idle
+    }
+
+    func start(_ launch: TerminalLaunch) {
+        state.status = .starting
+        let terminal = TerminalSession(launch: launch)
+        self.terminal = terminal
         terminal.view.onPreview = { [weak self] url, line in
             self?.previewFile(url, line: line)
         }
-        state.lastActivityAt = lastActivityAt
         // Even after SessionEnd, so a crash during shutdown still reports its exit status.
         terminal.onExit = { [weak self] code in self?.apply([.processExited(code: code)]) }
     }
@@ -118,12 +126,14 @@ final class SessionController: Identifiable {
     func closePreview() {
         preview = nil
         inspectingPreview = false
-        let view = terminal.view
-        view.window?.makeFirstResponder(view)
+        if let view = terminal?.view { view.window?.makeFirstResponder(view) }
     }
 
-    func receive(hook payload: JSONValue) {
-        apply(translator.translate(payload))
+    @discardableResult
+    func receive(hook payload: JSONValue) -> JSONValue? {
+        guard let hook = translator.primaryHook(payload) else { return nil }
+        apply(hook.events)
+        return hook.payload
     }
 
     func receive(statusLine payload: JSONValue) {
@@ -135,13 +145,13 @@ final class SessionController: Identifiable {
         let previous = conversationID
         for event in events { state.apply(event, at: now) }
         if let previous, previous != conversationID {
-            terminal.view.fileLinks = []
+            terminal?.view.fileLinks = []
             linkedFiles = []
             openedFiles = []
             preview = nil
         }
         if !events.isEmpty {
-            if terminal.view.workingDirectory != directory { terminal.view.workingDirectory = directory }
+            if let view = terminal?.view, view.workingDirectory != directory { view.workingDirectory = directory }
             onStateChange?()
         }
     }
@@ -164,7 +174,7 @@ final class SessionController: Identifiable {
         guard agentId == "claude" || agentId == "codex" else {
             return "Kiro does not support independent fork tabs. Use /tangent in a Kiro V3 session."
         }
-        if state.status == .running || state.status == .needsAttention {
+        if state.status == .needsAttention || (state.status == .running && agentId != "codex") {
             return "Finish the current turn before forking."
         }
         if agentId == "codex" && !agent.hooksEnabled(preferences: preferences) && conversationID == nil {

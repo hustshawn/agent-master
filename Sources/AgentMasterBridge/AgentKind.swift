@@ -111,6 +111,7 @@ extension AgentKind {
             guard FileManager.default.isReadableFile(atPath: source.path) else { throw SessionFork.Failure.missingHistory }
             args = arguments(preferences: request.preferences, hookArguments: hookArgs, resumeId: source.path)
             args += ["--fork-session", "--session-id", child]
+            if let name = request.forkName, !name.isEmpty { args += ["--name", name] }
         }
         return AgentLaunch(
             executable: binary,
@@ -228,17 +229,20 @@ public struct AgentLaunchRequest {
     public let paths: AppPaths
     public let resumeId: String?
     public let forkSeed: UUID?
+    public let forkName: String?
     /// The folder the session runs in.
     public let projectPath: String?
 
     public init(sessionId: String, preferences: AgentPreferences, environment: [String: String],
-                paths: AppPaths, resumeId: String? = nil, projectPath: String? = nil, forkSeed: UUID? = nil) {
+                paths: AppPaths, resumeId: String? = nil, projectPath: String? = nil, forkSeed: UUID? = nil,
+                forkName: String? = nil) {
         self.sessionId = sessionId
         self.preferences = preferences
         self.environment = environment
         self.paths = paths
         self.resumeId = resumeId
         self.forkSeed = forkSeed
+        self.forkName = forkName
         self.projectPath = projectPath
     }
 }

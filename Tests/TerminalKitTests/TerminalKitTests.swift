@@ -6,6 +6,28 @@ import AgentMasterCore
 
 @MainActor
 final class TerminalKitTests: XCTestCase {
+    func testCodexWithoutWorkspaceUsesThePathBesideARepeatedLabel() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for name in ["one.md", "two notes.md"] { try Data().write(to: dir.appendingPathComponent(name)) }
+        let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 320))
+        view.workingDirectory = dir.path
+        view.fileLinks = TerminalFileLink.parse("[原文](./one.md) [原文](<./two notes.md>)", relativeTo: dir.path)
+        view.feed(text: "原文 (./one.md)   原文 (./two notes.md)   原文\r\n")
+        let size = view.getOptimalFrameSize()
+        let dims = view.terminalStateSnapshot().dimensions
+        func file(_ col: Int) -> String? {
+            let point = NSPoint(x: (CGFloat(col) + 0.5) * size.width / CGFloat(dims.cols),
+                                y: view.bounds.height - size.height / CGFloat(dims.rows) / 2)
+            return view.fileURL(at: point)?.lastPathComponent
+        }
+        XCTAssertEqual(file(0), "one.md")
+        XCTAssertEqual(file(19), "two notes.md")
+        XCTAssertEqual(file(31), "two notes.md")
+        XCTAssertNil(file(42))
+    }
+
     func testCodexActiveDocumentRequiresAUniqueSessionFile() {
         let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 300))
         let file = URL(fileURLWithPath: "/project/AWS-Nitro-ECS-EKS.md")

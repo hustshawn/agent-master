@@ -12,7 +12,7 @@ import AgentMasterUI
 final class AppModel {
     var appearance = AppAppearance.saved {
         didSet {
-            if appearance != oldValue { NSApp.appearance = appearance.native }
+            if appearance != oldValue { NSApplication.shared.appearance = appearance.native }
         }
     }
 
@@ -61,7 +61,7 @@ final class AppModel {
     @ObservationIgnored private let notifications = AppNotifications()
 
     init() {
-        NSApp.appearance = appearance.native
+        NSApplication.shared.appearance = appearance.native
         recentProjects = recents.paths
         // The login shell can take seconds; start it now so the first session does not wait.
         environmentTask = Task.detached {

@@ -11,6 +11,10 @@ enum AppHotkeys {
     static let toggleInspector = HotkeyAction(id: "toggleInspector", title: "Show/Hide Right Panel",
                                               defaultHotkey: Hotkey("0", option: true))
     static let summarize = HotkeyAction(id: "summarize", title: "Summarize Session", defaultHotkey: Hotkey("s", option: true))
+    /// The tab in front; a session without other tabs is its own.
+    static let renameTab = HotkeyAction(id: "renameTab", title: "Rename Tab", defaultHotkey: Hotkey("r"))
+    /// The sidebar row, from any of its tabs.
+    static let renameSession = HotkeyAction(id: "renameSession", title: "Rename Session", defaultHotkey: Hotkey("r", shift: true))
     static let closeSession = HotkeyAction(id: "closeSession", title: "Close Session", defaultHotkey: Hotkey("w"))
     /// ⌘0, just before ⌘1…9 pick the sessions (ADR 0018).
     static let showOverview = HotkeyAction(id: "showOverview", title: "Show Overview", defaultHotkey: Hotkey("0"))
@@ -25,6 +29,6 @@ enum AppHotkeys {
 
     static var all: [HotkeyAction] {
         [newSession, newSessionInFolder] + AgentRegistry.all.map(newAgentSession)
-            + [showOverview, summarize, toggleSidebar, toggleInspector, closeSession]
+            + [showOverview, summarize, toggleSidebar, toggleInspector, renameTab, renameSession, closeSession]
     }
 }

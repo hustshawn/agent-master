@@ -58,6 +58,9 @@ final class AppModel {
     @ObservationIgnored private let sessionAgents = SessionAgents()
     /// The open requests, for the cards; kept in step with `requests` on the main actor.
     private(set) var pendingRequests: [ActionRequestJSON] = []
+    /// The session in the rename dialog, and the name typed there.
+    var renaming: SessionController?
+    var renameState = RenameState()
     @ObservationIgnored private let notifications = AppNotifications()
 
     init() {
@@ -360,6 +363,13 @@ final class AppModel {
         }
         session.start(TerminalLaunch(executable: launch.executable, args: workspace + launch.args,
                                      environment: launch.environment, currentDirectory: session.projectPath))
+    }
+
+    /// Opens the rename dialog in the main window.
+    func beginRename(_ session: SessionController) {
+        renameState = RenameState()
+        renameState.begin(session.id, title: session.displayTitle)
+        renaming = session
     }
 
     /// A blank name clears the custom title, so the row falls back to the first prompt.

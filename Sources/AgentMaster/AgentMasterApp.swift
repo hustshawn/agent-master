@@ -92,6 +92,13 @@ struct AgentMasterApp: App {
                     .disabled(delegate.model.selectedId == nil)
             }
             CommandGroup(replacing: .saveItem) {
+                Button("Rename Tab…") { rename { $0 } }
+                    .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.renameTab)?.keyboardShortcut)
+                    .disabled(delegate.model.overviewShowing || delegate.model.selected == nil)
+                Button("Rename Session…") { rename { delegate.model.siblings(of: $0).first } }
+                    .keyboardShortcut(hotkeys.hotkey(for: AppHotkeys.renameSession)?.keyboardShortcut)
+                    .disabled(delegate.model.overviewShowing || delegate.model.selected == nil)
+                Divider()
                 // In the main window ⌘W closes the preview first, then the session.
                 // SwiftUI autosaves the `Window(id: "main")` frame under the scene id.
                 Button("Close") {
@@ -106,5 +113,12 @@ struct AgentMasterApp: App {
             SettingsView(model: delegate.model)
         }
         .defaultSize(width: 950, height: 680)
+    }
+
+    /// Only from the main window itself: not over a sheet or dialog on it, nor from Settings.
+    private func rename(_ target: (SessionController) -> SessionController?) {
+        guard NSApp.keyWindow?.frameAutosaveName == "main",
+              let session = delegate.model.selected.flatMap(target) else { return }
+        delegate.model.beginRename(session)
     }
 }

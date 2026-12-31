@@ -9,7 +9,6 @@ struct WorkspaceBar: View {
     let inspectorCollapsed: Bool
     let hotkeys: HotkeyMap
     @Binding var fork: SessionController?
-    @Binding var rename: SessionController?
     @State private var codexDocument: URL?
 
     var body: some View {
@@ -181,13 +180,13 @@ struct WorkspaceBar: View {
         }
         .help(tab.displayTitle + "\n" + tab.projectPath)
         .contextMenu { sessionMenu(tab) }
-        .simultaneousGesture(TapGesture(count: 2).onEnded { rename = tab })
+        .simultaneousGesture(TapGesture(count: 2).onEnded { model.beginRename(tab) })
     }
 
     @ViewBuilder private func sessionMenu(_ session: SessionController) -> some View {
         Button("New Session Here") { Task { await model.newSessionHere(session) } }
         Button("Fork Session…") { fork = session }
-        Button("Rename…") { rename = session }
+        Button("Rename…") { model.beginRename(session) }
         Button("Show Folder in Finder") { FileActions.openFolder(URL(fileURLWithPath: session.directory)) }
         Button("Summarize Session") { model.summarize(session.id) }
         Divider()
@@ -206,6 +205,34 @@ struct WorkspaceBar: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
                 .accessibilityLabel("Session actions")
         }.fixedSize()
+    }
+}
+
+/// A sheet rather than an alert, whose text field does not take the focus when keyboard navigation is on.
+struct RenameSheet: View {
+    @Bindable var model: AppModel
+    let session: SessionController
+    @FocusState private var focused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(model.siblings(of: session).first === session ? "Rename Session" : "Rename Tab").font(.title2.bold())
+            TextField("Name", text: $model.renameState.draft)
+                .textFieldStyle(.roundedBorder).controlSize(.large).focused($focused)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Rename") {
+                    if let name = model.renameState.commit(session.id) { model.rename(session.id, to: name) }
+                    dismiss()
+                }
+                .keyboardShortcut(.defaultAction)
+            }.controlSize(.large)
+        }
+        .padding(24).frame(width: 400).background(Palette.panel)
+        .defaultFocus($focused, true)
+        .onAppear { focused = true }
     }
 }
 

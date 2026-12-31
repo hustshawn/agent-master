@@ -17,18 +17,12 @@ struct MainWindow: View {
     @AppStorage(HotkeyMap.storageKey) private var hotkeys = HotkeyMap()
     @AppStorage(GeneralSettings.overviewKey) private var overviewEnabled = true
     @State private var fork: SessionController?
-    @State private var rename: SessionController?
-    @State private var draft = ""
 
     private var width: CGFloat { min(360, max(200, sidebarWidth + dragWidth)) }
 
     private var toolbar: WorkspaceBar {
         WorkspaceBar(model: model, sidebarCollapsed: $sidebarCollapsed, sidebarWidth: width,
-                     inspectorCollapsed: inspectorCollapsed, hotkeys: hotkeys, fork: $fork,
-                     rename: Binding(get: { rename }, set: { session in
-                         draft = session?.displayTitle ?? ""
-                         rename = session
-                     }))
+                     inspectorCollapsed: inspectorCollapsed, hotkeys: hotkeys, fork: $fork)
     }
 
     var body: some View {
@@ -79,12 +73,7 @@ struct MainWindow: View {
         .frame(minWidth: sidebarCollapsed ? 720 : width + 580, minHeight: 440)
         .background(Palette.bg)
         .sheet(item: $fork) { ForkSheet(model: model, source: $0) }
-        .alert("Rename Session", isPresented: Binding(get: { rename != nil }, set: { if !$0 { rename = nil } }),
-               presenting: rename) { session in
-            TextField("Session name", text: $draft)
-            Button("Cancel", role: .cancel) {}
-            Button("Rename") { model.rename(session.id, to: draft) }.keyboardShortcut(.defaultAction)
-        }
+        .sheet(item: $model.renaming) { RenameSheet(model: model, session: $0) }
         .alert("AgentMaster", isPresented: Binding(get: { model.errorMessage != nil },
                                                    set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) {}

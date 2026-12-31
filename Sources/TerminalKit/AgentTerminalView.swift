@@ -253,6 +253,19 @@ public final class AgentTerminalView: LocalProcessTerminalView {
         return nil
     }
 
+    /// The text of the rows on screen, top to bottom.
+    public var visibleLines: [String] { terminalContentSnapshot(region: .viewport)?.rows.map(\.text) ?? [] }
+
+    /// While scrolled up into the scrollback: its rows down to the last one on screen, and the row at the middle of
+    /// the screen. Nil at the bottom, and for an app that draws full screen and scrolls by itself.
+    public var scrolledLines: (rows: [String], middle: Int)? {
+        guard let screen = terminalContentSnapshot(region: .viewport), screen.bufferKind == .normal,
+              screen.capturedRange.lowerBound < screen.liveTopRow,
+              let content = terminalContentSnapshot(region: .rows(0..<screen.capturedRange.upperBound)) else { return nil }
+        let middle = screen.capturedRange.lowerBound + screen.capturedRange.count / 2 - content.capturedRange.lowerBound
+        return (content.rows.map(\.text), middle)
+    }
+
     /// A document opened inside Codex (e.g. by keyboard) has a bold tab in its top row.
     /// Its shortened title is only a hint. Never construct a path from terminal output here.
     public func codexDocument(in files: [URL]) -> URL? {

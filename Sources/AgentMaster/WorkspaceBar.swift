@@ -240,6 +240,11 @@ struct ForkSheet: View {
     let model: AppModel
     let source: SessionController
     @State private var name: String
+    /// A fork can end at an earlier turn; the one on screen is picked when the terminal is scrolled up.
+    @State private var turns: [ForkTurn] = []
+    @State private var turnID: String?
+    @State private var findingTurn = false
+    @State private var turnNote: String?
     @Environment(\.dismiss) private var dismiss
 
     init(model: AppModel, source: SessionController) {
@@ -257,6 +262,46 @@ struct ForkSheet: View {
         title == "Main" || model.siblings(of: source).contains { $0.displayTitle == title }
     }
 
+    private func loadTurns() async {
+        guard source.forkIssue == nil else { return }
+        let view = source.terminal?.view
+        let screen = source.agentId == "codex" ? view.flatMap { ForkScreen(codex: $0.visibleLines) }
+            : view?.scrolledLines.map { ForkScreen(rows: $0.rows, middle: $0.middle) }
+        findingTurn = screen != nil
+        do {
+            turns = try await model.forkTurns(of: source)
+            turnID = screen.flatMap { ForkTurn.onScreen($0, turns: turns) }?.id
+            if findingTurn && turnID == nil { turnNote = "Couldn’t tell which turn is on screen. Choose one above." }
+        } catch {
+            turnNote = "Couldn’t list earlier turns, so this forks from the latest one."
+        }
+        findingTurn = false
+    }
+
+    private func turnLabel(_ index: Int) -> String {
+        let turn = turns[index]
+        let text = (turn.prompt.isEmpty ? turn.reply : turn.prompt).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return "\(index + 1). " + (text.count > 50 ? text.prefix(50) + "…" : text)
+    }
+
+    @ViewBuilder private var turnPicker: some View {
+        Text("Fork from").fontWeight(.medium)
+        Picker("Fork from", selection: $turnID) {
+            Text("Latest").tag(String?.none)
+            Divider()
+            ForEach(turns.indices.reversed(), id: \.self) { Text(turnLabel($0)).tag(String?.some(turns[$0].id)) }
+        }
+        .labelsHidden().disabled(turns.isEmpty)
+        if findingTurn {
+            Text("Finding the turn on screen…").font(.caption).foregroundStyle(Palette.muted)
+        } else if let turnNote, turnID == nil {
+            Text(turnNote).font(.caption).foregroundStyle(Palette.warning)
+        } else if let index = turns.firstIndex(where: { $0.id == turnID }) {
+            Text("Keeps the conversation up to and including turn \(index + 1) of \(turns.count). Files stay as they are now.")
+                .font(.caption).foregroundStyle(Palette.muted)
+        }
+    }
+
     var body: some View {
         let duplicate = isDuplicate(branchName)
         VStack(alignment: .leading, spacing: 14) {
@@ -271,6 +316,7 @@ struct ForkSheet: View {
                 Text("Branch name").fontWeight(.medium)
                 TextField("Branch name", text: $name).textFieldStyle(.roundedBorder).controlSize(.large)
                 if duplicate { Text("Choose a different branch name.").foregroundStyle(Palette.warning) }
+                turnPicker
                 Label(source.directory, systemImage: "folder")
                     .font(.callout).foregroundStyle(Palette.muted)
                     .lineLimit(2).truncationMode(.middle).help(source.directory)
@@ -288,17 +334,18 @@ struct ForkSheet: View {
                     Button("Create Branch") {
                         // Return can activate the default button before SwiftUI refreshes its label.
                         let title = branchName
-                        guard !title.isEmpty, !isDuplicate(title) else { return }
+                        guard !title.isEmpty, !isDuplicate(title), !findingTurn else { return }
                         Task {
-                            await model.fork(source, name: title)
+                            await model.fork(source, name: title, throughTurn: turnID)
                             dismiss()
                         }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(branchName.isEmpty || duplicate)
+                    .disabled(branchName.isEmpty || duplicate || findingTurn)
                 }
             }.controlSize(.large)
         }
+        .task { await loadTurns() }
         .padding(24).frame(width: 480).disabled(model.forking).interactiveDismissDisabled(model.forking)
         .background(Palette.panel)
     }

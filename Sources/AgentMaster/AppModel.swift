@@ -190,7 +190,21 @@ final class AppModel {
                            tab: SessionTab(taskID: session.tab.taskID, startedBlank: true))
     }
 
-    func fork(_ session: SessionController, name: String) async {
+    /// The turns a Claude or Codex session can be forked from.
+    func forkTurns(of session: SessionController) async throws -> [ForkTurn] {
+        if session.agentId == "claude" {
+            guard let path = session.state.transcriptPath else { return [] }
+            return await Task.detached(priority: .userInitiated) { SessionFork.claudeTurns(transcript: path) }.value
+        }
+        guard let source = session.conversationID else { return [] }
+        let directory = session.directory, base = await environment()
+        return try await Task.detached(priority: .userInitiated) {
+            try SessionFork.codexTurns(of: source, directory: directory, environment: base)
+        }.value
+    }
+
+    /// `throughTurn` is the last turn the fork keeps; nil keeps them all.
+    func fork(_ session: SessionController, name: String, throughTurn: String? = nil) async {
         guard !forking, sessions.contains(where: { $0 === session }) else { return }
         if let issue = session.forkIssue { errorMessage = issue; return }
         guard let source = session.conversationID else { return }
@@ -201,7 +215,8 @@ final class AppModel {
         do {
             let result = try await Task.detached(priority: .userInitiated) {
                 try SessionFork.prepare(agentID: agent.id, sourceID: source, transcript: transcript,
-                                        directory: directory, paths: paths, environment: base, name: name)
+                                        directory: directory, paths: paths, environment: base, name: name,
+                                        throughTurn: throughTurn)
             }.value
             let tab = SessionTab(taskID: session.tab.taskID, seed: result.seed)
             if await startSession(in: directory, agent: agent, resumeId: result.id, title: name,

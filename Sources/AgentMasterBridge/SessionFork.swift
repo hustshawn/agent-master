@@ -19,7 +19,8 @@ public struct SessionFork: Sendable {
     }
 
     public static func prepare(agentID: String, sourceID: String, transcript: String?, directory: String,
-                               paths: AppPaths, environment: [String: String], name: String? = nil) throws -> SessionFork {
+                               paths: AppPaths, environment: [String: String], name: String? = nil,
+                               throughTurn: String? = nil) throws -> SessionFork {
         guard ["claude", "codex"].contains(agentID) else { throw Failure.unsupported }
         guard let source = UUID(uuidString: sourceID) else { throw Failure.missingHistory }
         if agentID == "claude" {
@@ -31,10 +32,18 @@ public struct SessionFork: Sendable {
             let url = try snapshot(paths: paths, child: child, seed: source)
             try fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
                                    attributes: [.posixPermissions: 0o700])
-            try fm.copyItem(atPath: transcript, toPath: url.path)
+            if let throughTurn {
+                guard let history = fm.contents(atPath: transcript).flatMap({ ClaudeHistory($0).through(throughTurn) }) else {
+                    throw Failure.missingHistory
+                }
+                try history.write(to: url)
+            } else {
+                try fm.copyItem(atPath: transcript, toPath: url.path)
+            }
             return SessionFork(id: child, seed: source)
         }
-        return try forkCodex(source: sourceID, directory: directory, environment: environment, name: name)
+        return try forkCodex(source: sourceID, directory: directory, environment: environment, name: name,
+                             throughTurn: throughTurn)
     }
 
     static func snapshot(paths: AppPaths, child: String, seed: UUID) throws -> URL {
@@ -51,7 +60,59 @@ public struct SessionFork: Sendable {
 
     // A separate app-server process can fork an open thread. Wait for it to release the
     // child before starting the TUI, so the new ID is resumable even before its first prompt.
-    private static func forkCodex(source: String, directory: String, environment: [String: String], name: String?) throws -> SessionFork {
+    private static func forkCodex(source: String, directory: String, environment: [String: String], name: String?,
+                                  throughTurn: String?) throws -> SessionFork {
+        try withCodex(directory: directory, environment: environment) { call in
+            var params: [String: Any] = ["threadId": source, "cwd": directory, "excludeTurns": true]
+            if let throughTurn { params["lastTurnId"] = throughTurn }
+            let result = try call("thread/fork", params)
+            guard let thread = result["thread"] as? [String: Any], let id = thread["id"] as? String,
+                  UUID(uuidString: id) != nil, id.lowercased() != source.lowercased() else {
+                throw Failure.codex("The server did not return a new conversation ID.")
+            }
+            if let throughTurn {
+                // A CLI without lastTurnId ignores it and copies the whole conversation.
+                let last = try call("thread/turns/list", ["threadId": id, "limit": 1, "sortDirection": "desc"])
+                guard (last["data"] as? [[String: Any]])?.first?["id"] as? String == throughTurn else {
+                    throw Failure.codex("This Codex version cannot fork from an earlier turn.")
+                }
+            }
+            var fork = SessionFork(id: id, seed: nil)
+            if let name, !name.isEmpty {
+                // Codex inherits the parent title. Rename only the verified child before resuming it.
+                do {
+                    _ = try call("thread/name/set", ["threadId": id, "name": name])
+                } catch {
+                    // The child already exists. Keep it usable even on CLIs without thread/name/set.
+                    fork.nameSyncFailed = true
+                }
+            }
+            return fork
+        }
+    }
+
+    public static func claudeTurns(transcript: String) -> [ForkTurn] {
+        FileManager.default.contents(atPath: transcript).map { ClaudeHistory($0).turns } ?? []
+    }
+
+    /// The finished turns of a Codex conversation, oldest first.
+    public static func codexTurns(of source: String, directory: String, environment: [String: String]) throws -> [ForkTurn] {
+        try withCodex(directory: directory, environment: environment) { call in
+            var turns: [ForkTurn] = [], cursor: String?
+            repeat {
+                var params: [String: Any] = ["threadId": source, "limit": 100, "sortDirection": "asc"]
+                if let cursor { params["cursor"] = cursor }
+                let page = try call("thread/turns/list", params)
+                turns += (page["data"] as? [[String: Any]] ?? []).compactMap(ForkTurn.init)
+                cursor = page["nextCursor"] as? String
+            } while cursor != nil
+            return turns
+        }
+    }
+
+    /// Runs `body` against a short-lived app-server; it calls a method and gets the result.
+    private static func withCodex<T>(directory: String, environment: [String: String],
+                                     _ body: ((String, [String: Any]) throws -> [String: Any]) throws -> T) throws -> T {
         let agent = CodexAgent()
         guard let binary = agent.executable.locate(environment: environment) else {
             throw AgentLaunchError.notFound(agent: agent.displayName, executable: agent.executable)
@@ -97,26 +158,14 @@ public struct SessionFork: Sendable {
                 buffer.append(chunk)
             }
         }
-        try send(["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "AgentMaster", "version": "1"]]])
-        _ = try receive(1)
+        var id = 0
+        func call(_ method: String, _ params: [String: Any]) throws -> [String: Any] {
+            id += 1
+            try send(["id": id, "method": method, "params": params])
+            return try receive(id)
+        }
+        _ = try call("initialize", ["clientInfo": ["name": "AgentMaster", "version": "1"]])
         try send(["method": "initialized"])
-        try send(["id": 2, "method": "thread/fork", "params": ["threadId": source, "cwd": directory, "excludeTurns": true]])
-        let result = try receive(2)
-        guard let thread = result["thread"] as? [String: Any], let id = thread["id"] as? String,
-              UUID(uuidString: id) != nil, id.lowercased() != source.lowercased() else {
-            throw Failure.codex("The server did not return a new conversation ID.")
-        }
-        var fork = SessionFork(id: id, seed: nil)
-        if let name, !name.isEmpty {
-            // Codex inherits the parent title. Rename only the verified child before resuming it.
-            do {
-                try send(["id": 3, "method": "thread/name/set", "params": ["threadId": id, "name": name]])
-                _ = try receive(3)
-            } catch {
-                // The child already exists. Keep it usable even on CLIs without thread/name/set.
-                fork.nameSyncFailed = true
-            }
-        }
-        return fork
+        return try body(call)
     }
 }

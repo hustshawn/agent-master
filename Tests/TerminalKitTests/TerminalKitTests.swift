@@ -263,6 +263,20 @@ final class TerminalKitTests: XCTestCase {
         wait(for: [rang], timeout: 4)
     }
 
+    func testScrolledLinesHoldTheHistoryAboveTheScreen() throws {
+        let view = AgentTerminalView(frame: NSRect(x: 0, y: 0, width: 900, height: 320))
+        let height = view.terminalStateSnapshot().dimensions.rows
+        view.feed(text: (0..<(height * 3)).map { "line \($0)" }.joined(separator: "\r\n"))
+        XCTAssertNil(view.scrolledLines, "at the bottom")
+        view.scrollUp(lines: height)
+        let lines = try XCTUnwrap(view.scrolledLines)
+        XCTAssertEqual(lines.rows.first, "line 0")
+        XCTAssertEqual(lines.rows.last, "line \(height * 2 - 1)")
+        XCTAssertEqual(lines.middle, height + height / 2)
+        view.feed(text: "\u{1b}[?1049h")
+        XCTAssertNil(view.scrolledLines, "full screen")
+    }
+
     func testExitReportsTheProcessExitStatus() {
         // SwiftTerm reports the exit code, or nil when a signal ended the process.
         for (script, expected) in [("exit 0", Int32?(0)), ("exit 3", 3), ("kill -9 $$", nil)] {

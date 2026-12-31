@@ -89,7 +89,7 @@ struct SettingsView: View {
                                  note: "An approval, a question or a policy check in a session you are not looking at.")
                 }
                 Toggle(isOn: $notifyTurnFinished) {
-                    settingLabel("When a turn finishes", note: "In a session you are not looking at. Without sound.")
+                    settingLabel("When a turn finishes", note: "A banner, for a session you are not looking at.")
                 }
                 // Plays on a choice, not when `load` or a reset sets the value.
                 Picker(selection: Binding(get: { alertSound }, set: { alertSound = $0; $0.play() })) {
@@ -98,7 +98,7 @@ struct SettingsView: View {
                     ForEach([AlertSound.system, .none], id: \.self) { Text($0.title).tag($0) }
                 } label: {
                     settingLabel("Alert sound",
-                                 note: "When an agent rings the terminal bell, such as at the end of a turn, and when a session needs you.")
+                                 note: "When a turn finishes in any session, when a session needs you, and when an agent rings the terminal bell.")
                 }
             }
             Section("Tabs and panels") {

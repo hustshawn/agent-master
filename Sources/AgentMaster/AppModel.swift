@@ -533,6 +533,7 @@ final class AppModel {
                 session.unseen = false
             case "Stop":
                 requests.expire(sessionId: session.id, reason: "turn ended")
+                AlertSound.alert()   // not left to the bell: Claude Code does not ring it in this terminal
                 titleIfNeeded(session)
                 if !isLooking(at: session.id) { session.unseen = true }
                 writeBoard(session)

@@ -1,7 +1,7 @@
 import AppKit
 import UserNotifications
 
-/// What plays when an agent rings the terminal bell, and with a "needs you" notification.
+/// What plays when a turn ends or an agent rings the terminal bell, and with a "needs you" notification.
 /// The raw value of a bundled sound is its file in Assets/Sounds, which `scripts/bundle.sh` copies into the .app.
 enum AlertSound: String, CaseIterable {
     case marimba, glassBell = "glass-bell", electricPiano = "electric-piano", kalimba
@@ -27,6 +27,16 @@ enum AlertSound: String, CaseIterable {
         case .system: return "System Default"
         case .none: return "None"
         }
+    }
+
+    @MainActor private static var lastAlert = Date.distantPast
+
+    /// Plays the saved sound. Some agents ring the bell as their turn ends, so the second of the two is dropped.
+    @MainActor
+    static func alert() {
+        guard Date().timeIntervalSince(lastAlert) > 2 else { return }
+        lastAlert = Date()
+        saved.play()
     }
 
     /// Under `swift run` there is no bundle to load from, so the system beep plays instead.

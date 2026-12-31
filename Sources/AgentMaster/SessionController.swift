@@ -88,7 +88,7 @@ final class SessionController: Identifiable {
         terminal.view.onPreview = { [weak self] url, line in
             self?.previewFile(url, line: line)
         }
-        terminal.onBell = { AlertSound.saved.play() }
+        terminal.onBell = { AlertSound.alert() }
         // Even after SessionEnd, so a crash during shutdown still reports its exit status.
         terminal.onExit = { [weak self] code in self?.apply([.processExited(code: code)]) }
     }

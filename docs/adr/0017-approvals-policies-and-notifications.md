@@ -143,6 +143,7 @@ AgentMaster 仍然只做真实 agent TUI 上面的一层薄壳，所以这几件
 - **Mac App**：`UNUserNotificationCenter`，App 在前台且选中该会话时不发。点通知把 App 拉到前面并选中会话。
   General 设置里有两个开关：**需要你时**（审批、提问、policy 卡，默认开，带声音）和**一轮结束时**（默认关，无声音；
   开着二十多个会话时这类横幅太多，真机评审第 4 条）。审批和提问的通知在下一次 `PostToolUse`、新提问、一轮结束时撤掉。
+  声音在 General 设置的 **Alert sound** 里选（默认 Marimba，也可选系统默认或静音）；agent 在终端里响铃（BEL）时播的也是它。
   `UNUserNotificationCenter` 需要 bundle id，只在 `scripts/bundle.sh` 打出来的 .app 里启用，`swift run` 时跳过。通知上的允许/拒绝按钮不进第一版。
 - **服务端 webhook**：`settings.json` 里 `notifications.webhooks` 是一个列表，每项有 `url` 和 `format`（`ntfy`、`telegram`、`json`），
   跟 Web Push 同时发。`notifications.events` 选哪几类事件发：`approval`、`question`、`policy`、`turn`、`exit`，

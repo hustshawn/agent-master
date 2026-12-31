@@ -254,6 +254,15 @@ final class TerminalKitTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: out, encoding: .utf8), "hello|\(real)")
     }
 
+    func testTheProcessRingingTheBellIsReported() {
+        let session = TerminalSession(launch: TerminalLaunch(executable: "/bin/sh", args: ["-c", "printf '\\a'; sleep 5"],
+                                                             environment: ["PATH": "/usr/bin:/bin"], currentDirectory: "/"))
+        defer { session.terminate() }
+        let rang = expectation(description: "bell")
+        session.onBell = { rang.fulfill() }
+        wait(for: [rang], timeout: 4)
+    }
+
     func testExitReportsTheProcessExitStatus() {
         // SwiftTerm reports the exit code, or nil when a signal ended the process.
         for (script, expected) in [("exit 0", Int32?(0)), ("exit 3", 3), ("kill -9 $$", nil)] {

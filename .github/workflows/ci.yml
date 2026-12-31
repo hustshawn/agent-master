@@ -49,7 +49,7 @@ jobs:
                 "") ;;
                 docs/*|site/*|*.md) ;;
                 Sources/AgentMaster/*|Sources/AgentMasterUI/*|Sources/TerminalKit/*|Tests/AgentMasterUITests/*|\
-                Tests/TerminalKitTests/*|Assets/*|scripts/bundle.sh|scripts/make-dmg.sh|scripts/make-icon.swift|scripts/smoke.py)
+                Tests/TerminalKitTests/*|Assets/*|scripts/bundle.sh|scripts/make-dmg.sh|scripts/make-icon.swift|scripts/make-sounds.py|scripts/smoke.py)
                   mac=true ;;
                 Sources/AgentMasterServerKit/*|Sources/CPTY/*|Sources/agentmaster-server/*|Tests/AgentMasterServerTests/*|\
                 scripts/package-server.sh|scripts/install-server.sh|scripts/web-*)

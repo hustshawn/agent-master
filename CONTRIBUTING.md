@@ -37,6 +37,7 @@ python3 scripts/smoke.py     # end-to-end check against the real claude (uses a 
 uv run --with websockets scripts/web-smoke.py --agent claude   # the same through agentmaster-server's API (or --agent codex|kiro, --restart)
 uv run --with playwright scripts/web-ui-check.py               # the web UI in headless Chromium against the real claude
 swift scripts/make-icon.swift  # regenerate Assets/AppIcon.icns
+python3 scripts/make-sounds.py # regenerate Assets/Sounds/*.wav
 ```
 
 The code is a single SwiftPM package with these targets:

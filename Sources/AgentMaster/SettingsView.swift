@@ -14,6 +14,7 @@ struct SettingsView: View {
     @State private var progressSummaries = true
     @State private var notifyNeedsYou = true
     @State private var notifyTurnFinished = false
+    @State private var alertSound = AlertSound.saved
     @State private var rememberBranch = true
     @State private var keepPanel = true
     @State private var hotkeys = HotkeyMap()
@@ -90,6 +91,15 @@ struct SettingsView: View {
                 Toggle(isOn: $notifyTurnFinished) {
                     settingLabel("When a turn finishes", note: "In a session you are not looking at. Without sound.")
                 }
+                // Plays on a choice, not when `load` or a reset sets the value.
+                Picker(selection: Binding(get: { alertSound }, set: { alertSound = $0; $0.play() })) {
+                    ForEach(AlertSound.bundled, id: \.self) { Text($0.title).tag($0) }
+                    Divider()
+                    ForEach([AlertSound.system, .none], id: \.self) { Text($0.title).tag($0) }
+                } label: {
+                    settingLabel("Alert sound",
+                                 note: "When an agent rings the terminal bell, such as at the end of a turn, and when a session needs you.")
+                }
             }
             Section("Tabs and panels") {
                 Toggle("Remember the last tab for each task", isOn: $rememberBranch)
@@ -154,6 +164,7 @@ struct SettingsView: View {
         progressSummaries = defaults.object(forKey: GeneralSettings.progressSummariesKey) as? Bool ?? true
         notifyNeedsYou = GeneralSettings.notifyNeedsYou(defaults)
         notifyTurnFinished = GeneralSettings.notifyTurnFinished(defaults)
+        alertSound = AlertSound.saved
         keepPanel = defaults.object(forKey: GeneralSettings.keepPanelKey) as? Bool ?? true
         rememberBranch = defaults.object(forKey: GeneralSettings.rememberBranchKey) as? Bool ?? true
         hotkeys = defaults.string(forKey: HotkeyMap.storageKey).flatMap(HotkeyMap.init(rawValue:)) ?? HotkeyMap()
@@ -172,6 +183,7 @@ struct SettingsView: View {
             progressSummaries = true
             notifyNeedsYou = true
             notifyTurnFinished = false
+            alertSound = .marimba
             rememberBranch = true
             keepPanel = true
         case "policies":
@@ -192,6 +204,7 @@ struct SettingsView: View {
 
     private func save() {
         AppAppearance.saved = model.appearance
+        AlertSound.saved = alertSound
         for (id, prefs) in preferences {
             guard let agent = AgentRegistry.agent(id: id) else { continue }
             for option in options(for: agent) {

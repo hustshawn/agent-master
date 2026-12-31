@@ -23,7 +23,7 @@ final class AppNotifications: NSObject, UNUserNotificationCenterDelegate, @unche
         let content = UNMutableNotificationContent()
         content.title = title
         content.body = body
-        content.sound = sound ? .default : nil
+        content.sound = sound ? AlertSound.saved.notificationSound : nil
         content.userInfo = ["sessionId": sessionId]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
     }

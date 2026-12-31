@@ -9,6 +9,8 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
     /// With the exit code, or nil when a signal ended the process (SwiftTerm decodes the wait status).
     public var onExit: ((Int32?) -> Void)?
     public var onTitle: ((String) -> Void)?
+    /// The process rang the terminal bell. Replaces SwiftTerm's default, the system beep.
+    public var onBell: (() -> Void)?
     public private(set) var isRunning = false
     /// ⌘V with an image-only clipboard; see `AgentTerminalView.pasteImage(for:)`.
     private var pasteMonitor: Any?
@@ -55,6 +57,11 @@ public final class TerminalSession: NSObject, LocalProcessTerminalViewDelegate {
 
     nonisolated public func setTerminalTitle(source: LocalProcessTerminalView, title: String) {
         onMain { $0.onTitle?(title) }
+    }
+
+    nonisolated public func bellRang(source: LocalProcessTerminalView, style: BellStyle) {
+        guard style.playsSound else { return }
+        onMain { $0.onBell?() }
     }
 
     nonisolated public func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
